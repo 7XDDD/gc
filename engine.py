@@ -24,7 +24,7 @@ __all__ = [
     "Faction", "NodeType", "UpgradeInterruptPolicy", "GameConfig",
     "Node", "MarchOrder", "Command", "GameState", "DecisionPolicy",
     "SandboxEngine", "NodeProfile", "NODE_PROFILES", "UPGRADE_DURATION",
-    "ENCOUNTER_LATE_BONUS", "validate_graph", "DemoSandboxEngine",
+    "ENCOUNTER_LATE_BONUS", "OVERFLOW_TROOPS_DECAY", "validate_graph", "DemoSandboxEngine",
 ]
 
 
@@ -56,6 +56,7 @@ NODE_PROFILES: dict[NodeType, NodeProfile] = {
 
 UPGRADE_DURATION: float = 5.0  # 双满后升级所需蓄力秒数
 ENCOUNTER_LATE_BONUS: float = 1.15  # 途中遭遇战：后发方有效战力加成
+OVERFLOW_TROOPS_DECAY: float = 0.2  # 增援超上限兵力：每秒衰减超出部分的 20%（缓慢回落至上限）
 _EPS: float = 1e-9
 
 
@@ -210,10 +211,12 @@ class DemoSandboxEngine(SandboxEngine):
             node.resource = min(r_cap, node.resource + profile.resource_growth * level_factor * dt)
             # 兵力增长随资源充裕度缩放：资源耗尽时趋近 0
             abundance = min(1.0, max(0.0, node.resource / r_cap)) if r_cap > 0 else 0.0
-            node.troops = min(
-                t_cap,
-                node.troops + profile.troops_growth * level_factor * abundance * dt,
-            )
+            if node.troops < t_cap:
+                node.troops = min(t_cap, node.troops + profile.troops_growth * level_factor * abundance * dt)
+            elif node.troops > t_cap:
+                # 增援溢出的兵力缓慢回落至上限，不会在下一 tick 被直接抹平
+                overflow = node.troops - t_cap
+                node.troops = max(t_cap, node.troops - overflow * OVERFLOW_TROOPS_DECAY * dt)
 
     def _update_upgrade_timers(self, state: GameState) -> None:
         for node in state.nodes.values():
@@ -351,12 +354,11 @@ class DemoSandboxEngine(SandboxEngine):
             )
             return
 
-        # 同阵营增援：按实时 target.owner 判定
+        # 同阵营增援：按实时 target.owner 判定；兵力可超过上限，超出部分随后缓慢衰减
         if march.owner == target.owner:
-            t_cap = self.troops_cap(target)
             r_cap = self.resource_cap(target)
             before_t, before_r = target.troops, target.resource
-            target.troops = min(t_cap, target.troops + march.troops)
+            target.troops = target.troops + march.troops
             target.resource = min(r_cap, target.resource + march.resource_cargo)
             state.events.append(
                 f"tick={state.tick} 增援 {march.id!r} {march.owner.value} -> {target.id!r}: "

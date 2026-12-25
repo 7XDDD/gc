@@ -535,5 +535,50 @@ class TestEncounters(unittest.TestCase):
         self.assertTrue(any("攻城成功" in e for e in state.events))
 
 
+class TestOverflowReinforcement(unittest.TestCase):
+    def test_reinforcement_exceeds_troops_cap(self):
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph())
+        t = state.nodes["E"]
+        t.owner = Faction.PLAYER  # E 归我方，触发同阵营增援
+        t.troops = engine.troops_cap(t)
+        t.resource = engine.resource_cap(t)
+        cap = engine.troops_cap(t)
+        state.marches = [
+            MarchOrder(id="r1", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=40.0, resource_cargo=20.0, progress=0.99, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+        self.assertGreater(t.troops, cap)  # 增援兵力不再被上限截断
+        self.assertEqual(t.resource, engine.resource_cap(t))  # 资源仍受上限约束
+
+    def test_overflow_decays_slowly_and_counts_upgrade_time(self):
+        from engine import OVERFLOW_TROOPS_DECAY
+        cfg = GameConfig(victory_mode="timed_capture", time_limit_seconds=100.0)
+        engine = DemoSandboxEngine(cfg)
+        state = engine.make_state(pair_graph())
+        t = state.nodes["P"]
+        t.resource = engine.resource_cap(t)
+        t.troops = engine.troops_cap(t)
+        cap = engine.troops_cap(t)
+        overflow = 30.0
+        t.troops = cap + overflow
+
+        # 一 tick 后：超出部分按 OVERFLOW_TROOPS_DECAY*dt 衰减，而不是直接掉回 cap
+        engine._grow_nodes(state)
+        expected = (cap + overflow) - overflow * OVERFLOW_TROOPS_DECAY * cfg.tick_dt
+        self.assertAlmostEqual(t.troops, expected, places=6)
+        self.assertGreater(t.troops, cap)
+
+        # 持续超上限期间，升级计时正常累计（双满条件 troops >= cap 成立）
+        timer_before = t.upgrade_timer
+        for _ in range(10):
+            engine._grow_nodes(state)
+            engine._update_upgrade_timers(state)
+        self.assertGreater(t.upgrade_timer, timer_before)
+        self.assertGreater(t.troops, cap)  # 尚未衰减完，仍高于上限
+
+
 if __name__ == "__main__":
     unittest.main()

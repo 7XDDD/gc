@@ -205,7 +205,7 @@ const cloud = window.WorkBuddyCloud
   : null;
 const assetPath = (rel) => ASSET_MAP[rel] || rel;
 const W = 1000, H = W * LEVEL.map_size[1] / LEVEL.map_size[0];
-const DT = 0.1, SPEED = 0.25, UPGRADE_DURATION = 5.0, ENCOUNTER_LATE_BONUS = 1.15;
+const DT = 0.1, SPEED = 0.25, UPGRADE_DURATION = 5.0, ENCOUNTER_LATE_BONUS = 1.15, OVERFLOW_TROOPS_DECAY = 0.2;
 const NS = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
 const FACTION_CN = { player: "蓝方", enemy: "红方", neutral: "中立" };
@@ -290,7 +290,8 @@ function localGrowAndUpgrade(changes) {
       const rc = nodeCap(id, "resource"), tc = nodeCap(id, "troops");
     n.resource = Math.min(rc, n.resource + p.rg * lf * DT);
     const abundance = rc > 0 ? Math.min(1, Math.max(0, n.resource / rc)) : 0;
-    n.troops = Math.min(tc, n.troops + p.tg * lf * abundance * DT);
+    if (n.troops < tc) n.troops = Math.min(tc, n.troops + p.tg * lf * abundance * DT);
+    else if (n.troops > tc) n.troops = Math.max(tc, n.troops - (n.troops - tc) * OVERFLOW_TROOPS_DECAY * DT);
     const full = n.resource >= rc - 1e-9 && n.troops >= tc - 1e-9;
     if (full) {
       n.upgrade_timer += DT;
@@ -307,7 +308,7 @@ function localResolveOne(m, changes) {
   if (!t) return;
   if (m.owner === t.owner) {
     const beforeT = t.troops, beforeR = t.resource;
-    t.troops = Math.min(nodeCap(t, "troops"), t.troops + m.troops);
+    t.troops = t.troops + m.troops;
     t.resource = Math.min(nodeCap(t, "resource"), t.resource + m.cargo);
     S.events.push(`tick=${S.tick} 增援 '${m.id}' ${m.owner} -> '${t.id}': troops +${(t.troops-beforeT).toFixed(2)}, resource +${(t.resource-beforeR).toFixed(2)}`);
     return;
