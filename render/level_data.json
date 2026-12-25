@@ -272,6 +272,7 @@
     "winner": null,
     "nodes": {
       "R3": {
+        "id": "R3",
         "owner": "enemy",
         "level": 3,
         "resource": 120.0,
@@ -280,6 +281,7 @@
         "building_sprite": "assets/sprites/building_strategic_L3.png"
       },
       "R2": {
+        "id": "R2",
         "owner": "enemy",
         "level": 2,
         "resource": 80.0,
@@ -288,6 +290,7 @@
         "building_sprite": "assets/sprites/building_normal_L2.png"
       },
       "N1": {
+        "id": "N1",
         "owner": "neutral",
         "level": 2,
         "resource": 60.0,
@@ -296,6 +299,7 @@
         "building_sprite": "assets/sprites/building_strategic_L2.png"
       },
       "N2": {
+        "id": "N2",
         "owner": "neutral",
         "level": 1,
         "resource": 40.0,
@@ -304,6 +308,7 @@
         "building_sprite": "assets/sprites/building_normal_L1.png"
       },
       "N3": {
+        "id": "N3",
         "owner": "neutral",
         "level": 2,
         "resource": 90.0,
@@ -312,6 +317,7 @@
         "building_sprite": "assets/sprites/building_economy_L2.png"
       },
       "N4": {
+        "id": "N4",
         "owner": "neutral",
         "level": 2,
         "resource": 70.0,
@@ -320,6 +326,7 @@
         "building_sprite": "assets/sprites/building_normal_L2.png"
       },
       "B2": {
+        "id": "B2",
         "owner": "player",
         "level": 3,
         "resource": 140.0,
@@ -328,6 +335,7 @@
         "building_sprite": "assets/sprites/building_economy_L3.png"
       },
       "B3": {
+        "id": "B3",
         "owner": "player",
         "level": 3,
         "resource": 120.0,

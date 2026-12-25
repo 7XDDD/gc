@@ -224,7 +224,7 @@ def export_meta(path: str | Path, state: GameState | None = None) -> None:
         "winner": st.winner.value if st.winner else None,
         "nodes": {
             nid: {
-                "owner": n.owner.value, "level": n.level,
+                "id": nid, "owner": n.owner.value, "level": n.level,
                 "resource": n.resource, "troops": n.troops,
                 "upgrade_timer": n.upgrade_timer,
                 "building_sprite": LEVEL_META.sprite_path(nid, n.level),
