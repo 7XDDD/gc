@@ -1,0 +1,345 @@
+"""节点占领策略沙盒 —— 验收与回归测试。
+
+运行: python -m unittest discover -s . -p "test_sandbox.py" -v
+"""
+from __future__ import annotations
+
+import copy
+import unittest
+
+from engine import (
+    Command,
+    Faction,
+    GameConfig,
+    GameState,
+    MarchOrder,
+    Node,
+    NodeType,
+    UpgradeInterruptPolicy,
+    UPGRADE_DURATION,
+    DemoSandboxEngine,
+    validate_graph,
+)
+
+
+class NoopPolicy:
+    def decide(self, state, faction, config):
+        return []
+
+
+class FixedPolicy:
+    def __init__(self, commands):
+        self.commands = list(commands)
+
+    def decide(self, state, faction, config):
+        return list(self.commands)
+
+
+def pair_graph(player_troops=80.0, player_resource=100.0, enemy_troops=10.0):
+    """最小可跑图：P <-> E，两阵营均在场避免 eliminate_enemies 提前结束。"""
+    return {
+        "P": Node(
+            id="P", owner=Faction.PLAYER, node_type=NodeType.NORMAL,
+            level=1, resource=player_resource, troops=player_troops,
+            neighbors=["E"],
+        ),
+        "E": Node(
+            id="E", owner=Faction.ENEMY, node_type=NodeType.NORMAL,
+            level=1, resource=0.0, troops=enemy_troops,
+            neighbors=["P"],
+        ),
+    }
+
+
+class TestGraphValidation(unittest.TestCase):
+    def test_more_than_three_edges_rejected(self):
+        nodes = {
+            "C": Node(id="C", owner=Faction.PLAYER, node_type=NodeType.NORMAL,
+                      neighbors=["A", "B", "D", "E"]),
+            **{
+                k: Node(id=k, owner=Faction.NEUTRAL, node_type=NodeType.NORMAL, neighbors=["C"])
+                for k in ("A", "B", "D", "E")
+            },
+        }
+        with self.assertRaises(ValueError):
+            validate_graph(nodes)
+        engine = DemoSandboxEngine(GameConfig())
+        with self.assertRaises(ValueError):
+            engine.make_state(nodes)
+
+    def test_three_edges_accepted(self):
+        nodes = {
+            "C": Node(id="C", owner=Faction.PLAYER, node_type=NodeType.NORMAL,
+                      neighbors=["A", "B", "D"]),
+            **{
+                k: Node(id=k, owner=Faction.NEUTRAL, node_type=NodeType.NORMAL, neighbors=["C"])
+                for k in ("A", "B", "D")
+            },
+        }
+        self.assertTrue(validate_graph(nodes))
+
+    def test_self_loop_and_asymmetric_edge_rejected(self):
+        nodes = pair_graph()
+        nodes["P"].neighbors.append("P")
+        with self.assertRaises(ValueError):
+            validate_graph(nodes)
+
+        nodes = pair_graph()
+        nodes["E"].neighbors = []
+        with self.assertRaises(ValueError):
+            validate_graph(nodes)
+
+        nodes = pair_graph()
+        nodes["P"].neighbors.append("GHOST")
+        with self.assertRaises(ValueError):
+            validate_graph(nodes)
+
+
+class TestDispatch(unittest.TestCase):
+    def test_half_resource_and_double_cap(self):
+        """cost_res = 0.5 * resource; troops <= 2 * cost_res 且 <= 现有兵力。"""
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph(player_troops=80.0, player_resource=100.0))
+        engine.queue_command(state, Command(Faction.PLAYER, "P", "E"))
+        engine._dispatch_orders(state)
+
+        self.assertEqual(len(state.marches), 1)
+        march = state.marches[0]
+        self.assertAlmostEqual(march.resource_cargo, 50.0)
+        self.assertAlmostEqual(march.troops, 80.0)  # min(80, 2*50=100)
+        self.assertAlmostEqual(state.nodes["P"].resource, 50.0)
+        self.assertAlmostEqual(state.nodes["P"].troops, 0.0)
+        self.assertEqual(march.owner, Faction.PLAYER)
+
+        # 现有兵力 200 > 2*cost_res=100，被出兵上限约束
+        state2 = engine.make_state(pair_graph(player_troops=200.0, player_resource=100.0))
+        engine.queue_command(state2, Command(Faction.PLAYER, "P", "E"))
+        engine._dispatch_orders(state2)
+        self.assertAlmostEqual(state2.marches[0].troops, 100.0)
+        self.assertAlmostEqual(state2.nodes["P"].troops, 100.0)
+        self.assertAlmostEqual(state2.nodes["P"].resource, 50.0)
+
+    def test_invalid_commands_rejected_and_logged(self):
+        nodes = pair_graph(player_troops=10.0, player_resource=100.0)
+        nodes["X"] = Node(id="X", owner=Faction.ENEMY, node_type=NodeType.NORMAL, neighbors=[])
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(nodes)
+        engine.queue_command(state, Command(Faction.PLAYER, "P", "X"))     # 非邻居
+        engine.queue_command(state, Command(Faction.ENEMY, "P", "E"))     # 非归属
+        engine.queue_command(state, Command(Faction.PLAYER, "P", "E"))    # 合法
+        engine.queue_command(state, Command(Faction.PLAYER, "P", "E"))    # 兵力已耗尽
+        engine._dispatch_orders(state)
+
+        self.assertEqual(len(state.marches), 1)
+        rejects = [e for e in state.events if "拒绝出兵" in e]
+        self.assertEqual(len(rejects), 3)
+
+
+class TestUpgradeInterrupt(unittest.TestCase):
+    def test_pause_vs_reset(self):
+        for policy, expected_timer in (
+            (UpgradeInterruptPolicy.PAUSE, 0.2),
+            (UpgradeInterruptPolicy.RESET, 0.0),
+        ):
+            engine = DemoSandboxEngine(
+                GameConfig(upgrade_interrupt_policy=policy, victory_mode="timed_capture",
+                           time_limit_seconds=100.0)
+            )
+            state = engine.make_state(pair_graph())
+            p = state.nodes["P"]
+            p.resource = engine.resource_cap(p)
+            p.troops = engine.troops_cap(p)
+            for _ in range(2):  # 双满 2 tick -> timer = 0.2
+                engine.step(state, {})
+            self.assertAlmostEqual(p.upgrade_timer, 0.2)
+            self.assertEqual(p.level, 1)
+
+            # 打断双满条件
+            p.resource = 0.0
+            p.troops = 0.0
+            engine.step(state, {})
+            self.assertAlmostEqual(p.upgrade_timer, expected_timer)
+            self.assertEqual(p.level, 1)
+
+    def test_full_nodes_upgrade_after_duration(self):
+        engine = DemoSandboxEngine(
+            GameConfig(victory_mode="timed_capture", time_limit_seconds=100.0)
+        )
+        state = engine.make_state(pair_graph())
+        p = state.nodes["P"]
+        p.resource = engine.resource_cap(p)
+        p.troops = engine.troops_cap(p)
+        for _ in range(int(UPGRADE_DURATION / engine.config.tick_dt)):
+            engine.step(state, {})
+        self.assertEqual(p.level, 2)
+        self.assertAlmostEqual(p.upgrade_timer, 0.0)
+
+
+class TestFifoArrivals(unittest.TestCase):
+    def test_owner_change_mid_march_turns_second_arrival_into_reinforcement(self):
+        """m1 先到攻下 T，m2 后到按实时归属走增援，而非攻城。"""
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = {
+            "P1": Node(id="P1", owner=Faction.PLAYER, node_type=NodeType.NORMAL, neighbors=["T"]),
+            "P2": Node(id="P2", owner=Faction.PLAYER, node_type=NodeType.NORMAL, neighbors=["T"]),
+            "T": Node(id="T", owner=Faction.ENEMY, node_type=NodeType.NORMAL,
+                      level=2, resource=0.0, troops=1.0, neighbors=["P1", "P2"]),
+            "E": Node(id="E", owner=Faction.ENEMY, node_type=NodeType.NORMAL, neighbors=[]),
+        }
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="m1", owner=Faction.PLAYER, source_id="P1", target_id="T",
+                       troops=10.0, resource_cargo=8.0, progress=0.99, speed=0.25),
+            MarchOrder(id="m2", owner=Faction.PLAYER, source_id="P2", target_id="T",
+                       troops=5.0, resource_cargo=3.0, progress=0.98, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+
+        t = state.nodes["T"]
+        # m1: def_mult(Lv2 NORMAL)=1.15, def_power=1.15 -> 攻方胜
+        #     owner=PLAYER, level=1, troops=10-1.15=8.85, resource=8
+        # m2: 实时 owner 已是 PLAYER -> 增援 troops=8.85+5=13.85, resource=11
+        self.assertEqual(t.owner, Faction.PLAYER)
+        self.assertEqual(t.level, 1)
+        self.assertAlmostEqual(t.troops, 13.85, places=6)
+        self.assertAlmostEqual(t.resource, 11.0, places=6)
+        self.assertEqual(state.marches, [])
+        self.assertTrue(any("攻城成功" in e and "m1" in e for e in state.events))
+        self.assertTrue(any("增援" in e and "m2" in e for e in state.events))
+
+    def test_fifo_order_matters_within_same_tick(self):
+        """同 tick 到达顺序由 arrival_fraction / march.id 决定，逐条结算不合并。"""
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = pair_graph(enemy_troops=1.0)
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="a_first", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=10.0, resource_cargo=4.0, progress=0.99, speed=0.25),
+            MarchOrder(id="b_second", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=3.0, resource_cargo=2.0, progress=0.98, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+        self.assertEqual(state.nodes["E"].owner, Faction.PLAYER)
+        self.assertAlmostEqual(state.nodes["E"].troops, 10.0 - 1.0 + 3.0)
+        self.assertAlmostEqual(state.nodes["E"].resource, 6.0)
+
+
+class TestSiege(unittest.TestCase):
+    def test_failed_siege_destroys_cargo(self):
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = pair_graph(enemy_troops=20.0)
+        nodes["E"].level = 2  # NORMAL Lv2 def_mult=1.15 -> def_power=23
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="m_fail", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=10.0, resource_cargo=7.0, progress=0.99, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+
+        march = state.marches[0] if state.marches else None
+        e = state.nodes["E"]
+        # 结算后行军被移除；cargo 在结算时清零销毁
+        self.assertIsNone(march)
+        self.assertEqual(e.owner, Faction.ENEMY)
+        self.assertEqual(e.level, 2)
+        self.assertAlmostEqual(e.troops, 20.0 - 10.0 / 1.15, places=6)
+        self.assertAlmostEqual(e.resource, 0.0)
+        self.assertTrue(any("cargo 销毁" in ev for ev in state.events))
+
+    def test_successful_siege_captures_and_delevels(self):
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = pair_graph(enemy_troops=5.0)
+        nodes["E"].node_type = NodeType.STRATEGIC
+        nodes["E"].level = 3  # def_mult=1.5*(1+0.3)=1.95, def_power=9.75
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="m_win", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=30.0, resource_cargo=12.0, progress=0.99, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+
+        e = state.nodes["E"]
+        self.assertEqual(e.owner, Faction.PLAYER)
+        self.assertEqual(e.level, 2)
+        self.assertAlmostEqual(e.upgrade_timer, 0.0)
+        self.assertAlmostEqual(e.troops, 30.0 - 9.75, places=6)
+        self.assertAlmostEqual(e.resource, 12.0)
+        self.assertEqual(state.marches, [])
+
+    def test_failed_siege_cargo_field_zeroed_during_resolution(self):
+        """直接核对单条结算时 cargo 字段确实被清零销毁。"""
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph(enemy_troops=50.0))
+        march = MarchOrder(id="m", owner=Faction.PLAYER, source_id="P", target_id="E",
+                           troops=5.0, resource_cargo=9.0)
+        engine._resolve_one_arrival(state, march)
+        self.assertEqual(march.resource_cargo, 0.0)
+        self.assertEqual(state.nodes["E"].owner, Faction.ENEMY)
+
+
+class TestGrowthAndVictory(unittest.TestCase):
+    def test_troop_growth_scales_with_resource_abundance(self):
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph(player_troops=10.0, player_resource=0.0))
+        engine._grow_nodes(state)
+        self.assertLess(state.nodes["P"].troops - 10.0, 1e-3)  # 资源刚从 0 增长，兵力增长趋近 0
+
+        state2 = engine.make_state(pair_graph(player_troops=10.0, player_resource=100.0))
+        engine._grow_nodes(state2)
+        self.assertGreater(state2.nodes["P"].troops - 10.0, 0.1)
+        self.assertGreater(state2.nodes["P"].troops, state.nodes["P"].troops)
+
+    def test_eliminate_enemies_waits_for_in_transit_marches(self):
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph(enemy_troops=0.0))
+        state.nodes["E"].owner = Faction.PLAYER  # 场上已无 ENEMY 节点，但仍有 ENEMY 在途
+        state.marches = [
+            MarchOrder(id="enemy_march", owner=Faction.ENEMY, source_id="E", target_id="P",
+                       troops=5.0, resource_cargo=0.0, progress=0.1, speed=0.25),
+        ]
+        engine._check_victory(state)
+        self.assertIsNone(state.winner)
+
+        state.marches = []
+        engine._check_victory(state)
+        self.assertEqual(state.winner, Faction.PLAYER)
+
+    def test_timed_capture_decides_by_node_count(self):
+        cfg = GameConfig(victory_mode="timed_capture", time_limit_seconds=1.0)
+        engine = DemoSandboxEngine(cfg)
+        state = engine.make_state(pair_graph())
+        state.nodes["P"].resource = engine.resource_cap(state.nodes["P"])
+        engine._check_victory(state)
+        self.assertIsNone(state.winner)
+        state.elapsed_seconds = 1.0
+        engine._check_victory(state)
+        self.assertEqual(state.winner, Faction.PLAYER)
+
+    def test_deterministic_full_run(self):
+        def run():
+            cfg = GameConfig(victory_mode="timed_capture", time_limit_seconds=5.0)
+            engine = DemoSandboxEngine(cfg)
+            state = engine.make_state(pair_graph(player_troops=30.0, player_resource=60.0))
+            policies = {
+                Faction.PLAYER: FixedPolicy([Command(Faction.PLAYER, "P", "E")]),
+                Faction.ENEMY: NoopPolicy(),
+            }
+            for _ in range(60):
+                engine.step(state, policies)
+            return state
+
+        a, b = run(), run()
+        self.assertEqual(a.tick, b.tick)
+        self.assertEqual(a.winner, b.winner)
+        self.assertEqual(a.events, b.events)
+        self.assertEqual(a.marches, b.marches)
+        self.assertEqual(a.nodes, b.nodes)
+        self.assertIsNotNone(a.winner)
+
+
+if __name__ == "__main__":
+    unittest.main()
