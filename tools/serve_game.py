@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,14 +49,38 @@ class Session:
     def reset(self):
         self.engine = DemoSandboxEngine(self.config)
         self.state = build_level_state()
-        self.state.events.append("关卡就绪：点击蓝色己方节点，再点相邻节点出兵")
+        self.state.events.append("关卡就绪：拖拽蓝色己方节点到相邻节点出兵")
+        self.last_changes: list[dict] = []
+
+    @staticmethod
+    def _collect_changes(events: list[str]) -> list[dict]:
+        """把 engine 的结算事件解析成结构化变化，供前端飘字/蓄力环使用（不改 engine.py）。"""
+        out: list[dict] = []
+        for ev in events:
+            if "攻城成功" in ev:
+                m = re.search(r"占领 '([^']+)'", ev)
+                f = re.search(r"攻城成功 '\S+' (\w+) 占领", ev)
+                if m:
+                    out.append({"type": "capture", "node_id": m.group(1),
+                                "faction": f.group(1) if f else None})
+            elif "攻城失败" in ev:
+                m = re.search(r"-> '([^']+)'", ev)
+                if m:
+                    out.append({"type": "loss", "node_id": m.group(1), "cargo": True})
+            elif "升级至 Lv." in ev:
+                m = re.search(r"节点 '([^']+)' 升级至 Lv\.(\d+)", ev)
+                if m:
+                    out.append({"type": "upgrade", "node_id": m.group(1), "level": int(m.group(2))})
+        return out
 
     def step(self, ticks: int = 1):
         policies = {Faction.ENEMY: EnemyPolicy()} if self.enemy_ai else {}
+        start = len(self.state.events)
         for _ in range(max(1, min(ticks, 20))):
             if self.state.winner is not None:
                 break
             self.engine.step(self.state, policies)
+        self.last_changes = self._collect_changes(self.state.events[start:])
 
     def command(self, source_id: str, target_id: str) -> str:
         node = self.state.nodes.get(source_id)
@@ -64,6 +89,7 @@ class Session:
         if target_id not in node.neighbors:
             return "目标不是相邻节点"
         self.engine.queue_command(self.state, Command(Faction.PLAYER, source_id, target_id))
+        self.last_changes = []
         return "指令已入队"
 
     def snapshot(self) -> dict:
@@ -76,7 +102,7 @@ class Session:
             "pending": len(s.pending_commands),
             "nodes": {
                 nid: {
-                    "owner": n.owner.value, "level": n.level,
+                    "id": nid, "owner": n.owner.value, "level": n.level,
                     "resource": round(n.resource, 2), "troops": round(n.troops, 2),
                     "upgrade_timer": round(n.upgrade_timer, 2),
                     "resource_cap": round(self.engine.resource_cap(n), 2),
@@ -95,6 +121,7 @@ class Session:
                 for m in s.marches
             ],
             "events": s.events[-40:],
+            "changes": self.last_changes,
         }
 
 
@@ -124,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send(HTTPStatus.OK, (ROOT / "render" / "play.html").read_bytes(), "text/html; charset=utf-8")
+        elif path == "/template":
+            self._send(HTTPStatus.OK, (ROOT / "render" / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/state":
             self._json({"meta": LEVEL_META.to_dict(), "state": SESSION.snapshot()})
         elif path.startswith("/assets/"):
