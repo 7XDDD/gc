@@ -33,7 +33,7 @@
       ]
     },
     "building_sheet": {
-      "file": "Gemini_Generated_Image (1).jpeg",
+      "file": "Gemini_Generated_Image (3).jpeg",
       "size": [
         1728,
         2304
@@ -225,100 +225,154 @@
     "normal:1": {
       "file": "building_normal_L1.png",
       "size": [
-        223,
-        191
+        266,
+        201
       ],
       "cell": [
         0,
         0
+      ],
+      "box": [
+        0.02,
+        0.175,
+        0.32,
+        0.375
       ]
     },
     "normal:2": {
       "file": "building_normal_L2.png",
       "size": [
-        222,
-        233
+        268,
+        217
       ],
       "cell": [
         1,
         0
+      ],
+      "box": [
+        0.33,
+        0.175,
+        0.63,
+        0.375
       ]
     },
     "normal:3": {
       "file": "building_normal_L3.png",
       "size": [
-        251,
-        262
+        268,
+        206
       ],
       "cell": [
         2,
         0
+      ],
+      "box": [
+        0.64,
+        0.175,
+        0.98,
+        0.375
       ]
     },
     "economy:1": {
       "file": "building_economy_L1.png",
       "size": [
-        227,
-        176
+        268,
+        227
       ],
       "cell": [
         0,
         1
+      ],
+      "box": [
+        0.02,
+        0.435,
+        0.32,
+        0.665
       ]
     },
     "economy:2": {
       "file": "building_economy_L2.png",
       "size": [
-        222,
-        217
+        268,
+        258
       ],
       "cell": [
         1,
         1
+      ],
+      "box": [
+        0.33,
+        0.435,
+        0.63,
+        0.665
       ]
     },
     "economy:3": {
       "file": "building_economy_L3.png",
       "size": [
-        252,
-        309
+        268,
+        241
       ],
       "cell": [
         2,
         1
+      ],
+      "box": [
+        0.64,
+        0.435,
+        0.98,
+        0.665
       ]
     },
     "strategic:1": {
       "file": "building_strategic_L1.png",
       "size": [
-        227,
-        167
+        267,
+        225
       ],
       "cell": [
         0,
         2
+      ],
+      "box": [
+        0.02,
+        0.735,
+        0.32,
+        0.96
       ]
     },
     "strategic:2": {
       "file": "building_strategic_L2.png",
       "size": [
-        227,
-        202
+        268,
+        254
       ],
       "cell": [
         1,
         2
+      ],
+      "box": [
+        0.33,
+        0.735,
+        0.63,
+        0.96
       ]
     },
     "strategic:3": {
       "file": "building_strategic_L3.png",
       "size": [
-        252,
-        293
+        268,
+        233
       ],
       "cell": [
         2,
         2
+      ],
+      "box": [
+        0.64,
+        0.735,
+        0.98,
+        0.96
       ]
     }
   }

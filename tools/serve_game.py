@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -125,12 +126,25 @@ class Session:
         }
 
 
-SESSION = Session()
+SESSIONS: dict[str, Session] = {}
+
+
+def get_session(sid: str) -> Session:
+    """按 session id 隔离对局，避免多人分享链接时串局。"""
+    if not sid or len(sid) > 64:
+        sid = "default"
+    if sid not in SESSIONS:
+        SESSIONS[sid] = Session()
+    return SESSIONS[sid]
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
+
+    @property
+    def session(self) -> Session:
+        return get_session(self.headers.get("X-Session-Id", "default"))
 
     def _send(self, code: int, body: bytes, ctype: str):
         self.send_response(code)
@@ -149,12 +163,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path in ("/", "/index.html"):
-            self._send(HTTPStatus.OK, (ROOT / "render" / "play.html").read_bytes(), "text/html; charset=utf-8")
-        elif path == "/template":
+        if path in ("/", "/index.html", "/template"):
             self._send(HTTPStatus.OK, (ROOT / "render" / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif path == "/play":
+            self._send(HTTPStatus.OK, (ROOT / "render" / "play.html").read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/state":
-            self._json({"meta": LEVEL_META.to_dict(), "state": SESSION.snapshot()})
+            self._json({"meta": LEVEL_META.to_dict(), "state": self.session.snapshot()})
         elif path.startswith("/assets/"):
             target = (ROOT / path.lstrip("/")).resolve()
             if not str(target).startswith(str((ROOT / "assets").resolve())) or not target.is_file():
@@ -169,27 +183,29 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         data = self._body()
         if path == "/api/command":
-            msg = SESSION.command(data.get("source_id", ""), data.get("target_id", ""))
-            self._json({"ok": msg.startswith("指令"), "message": msg, "state": SESSION.snapshot()})
+            msg = self.session.command(data.get("source_id", ""), data.get("target_id", ""))
+            self._json({"ok": msg.startswith("指令"), "message": msg, "state": self.session.snapshot()})
         elif path == "/api/step":
-            SESSION.step(int(data.get("ticks", 1)))
-            self._json({"state": SESSION.snapshot()})
+            self.session.step(int(data.get("ticks", 1)))
+            self._json({"state": self.session.snapshot()})
         elif path == "/api/reset":
-            SESSION.reset()
-            self._json({"state": SESSION.snapshot()})
+            self.session.reset()
+            self._json({"state": self.session.snapshot()})
         elif path == "/api/ai":
-            SESSION.enemy_ai = bool(data.get("enabled", True))
-            self._json({"state": SESSION.snapshot()})
+            self.session.enemy_ai = bool(data.get("enabled", True))
+            self._json({"state": self.session.snapshot()})
         else:
             self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=None)
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"game ready: http://127.0.0.1:{args.port}/", flush=True)
+    port = args.port or int(os.environ.get("PORT", "8765"))
+    host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"game ready: http://{host}:{port}/", flush=True)
     server.serve_forever()
 
 

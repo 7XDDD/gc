@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 <title>节点占领策略沙盒 · 可玩交互模板</title>
 <style>
   :root {
@@ -294,8 +295,16 @@ function localTick(n = 1) {
 }
 
 /* ---------- 统一接口 ---------- */
+const SID = (() => {
+  let s = "";
+  try { s = localStorage.getItem("gc_sid") || ""; } catch (_) {}
+  if (!s) { s = Math.random().toString(36).slice(2) + Date.now().toString(36); try { localStorage.setItem("gc_sid", s); } catch (_) {} }
+  return s;
+})();
 async function api(path, body) {
-  const r = await fetch(path, body ? { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) } : {});
+  const headers = { "X-Session-Id": SID };
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
   return r.json();
 }
 async function sendCommand(src, dst) {
