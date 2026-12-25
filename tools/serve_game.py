@@ -18,8 +18,8 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from engine import Command, DemoSandboxEngine, GameConfig
-from framework import Faction
+from engine import Command, DemoSandboxEngine, GameConfig, validate_graph
+from framework import Faction, GameState, MarchOrder, Node, NodeType
 from level_meta import LEVEL_META, build_level_state
 
 
@@ -92,6 +92,40 @@ class Session:
         self.engine.queue_command(self.state, Command(Faction.PLAYER, source_id, target_id))
         self.last_changes = []
         return "指令已入队"
+
+    def restore(self, snap: dict) -> bool:
+        """从云端存档快照恢复当前会话（仍走 engine 的图校验，保证拓扑合法）。"""
+        try:
+            nodes = {}
+            for nid, n in snap["nodes"].items():
+                nodes[nid] = Node(
+                    id=nid, owner=Faction(n["owner"]),
+                    node_type=NodeType(LEVEL_META.nodes[nid].node_type.value),
+                    level=int(n["level"]), resource=float(n["resource"]),
+                    troops=float(n["troops"]), upgrade_timer=float(n["upgrade_timer"]),
+                    neighbors=list(n["neighbors"]),
+                )
+            validate_graph(nodes, self.config.max_node_degree)
+            self.state = GameState(
+                tick=int(snap.get("tick", 0)),
+                elapsed_seconds=float(snap.get("elapsed", 0)),
+                nodes=nodes,
+                marches=[
+                    MarchOrder(
+                        id=m["id"], owner=Faction(m["owner"]),
+                        source_id=m["from_id"], target_id=m["to_id"],
+                        troops=float(m["troops"]), resource_cargo=float(m["cargo"]),
+                        progress=float(m["progress"]),
+                    )
+                    for m in snap.get("marches", [])
+                ],
+                events=list(snap.get("events", []))[-40:],
+                winner=Faction(snap["winner"]) if snap.get("winner") else None,
+            )
+            self.last_changes = []
+            return True
+        except (KeyError, TypeError, ValueError):
+            return False
 
     def snapshot(self) -> dict:
         s = self.state
@@ -188,6 +222,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/step":
             self.session.step(int(data.get("ticks", 1)))
             self._json({"state": self.session.snapshot()})
+        elif path == "/api/restore":
+            ok = self.session.restore(data.get("state", {}))
+            self._json({"ok": ok, "message": "已恢复云端存档" if ok else "存档数据不合法", "state": self.session.snapshot()})
         elif path == "/api/reset":
             self.session.reset()
             self._json({"state": self.session.snapshot()})

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <title>节点占领策略沙盒 · 可玩交互模板</title>
 <style>
   :root {
@@ -86,6 +87,16 @@
   .faction-neutral { color: var(--neutral); font-weight: 600; }
   .hint { color: var(--muted); font-size: 12px; }
   #btnPanel { display: none; }
+  .modal { position: fixed; inset: 0; z-index: 100; background: rgba(15,23,18,.55); display: none; align-items: center; justify-content: center; padding: 16px; }
+  .modal.open { display: flex; }
+  .modal-card { width: min(360px, 100%); background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 16px 40px rgba(0,0,0,.25); }
+  .modal-card h3 { margin: 0 0 10px; font-size: 16px; }
+  .modal-card label { display: block; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
+  .modal-card input { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  .modal-card .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .modal-card .actions button { flex: 1; }
+  .modal-card .msg { margin-top: 8px; min-height: 16px; font-size: 12px; color: var(--enemy); }
+  .lb-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed #e7ece7; font-size: 12px; }
   @media (max-width: 760px) {
     .toolbar { padding: 6px 8px; gap: 5px; }
     .toolbar button, .toolbar select { padding: 5px 8px; font-size: 12px; }
@@ -122,6 +133,9 @@
   <label><input type="checkbox" id="chkHit" checked> 热区</label>
   <label><input type="checkbox" id="chkRoads" checked> 折点</label>
   <button id="btnPanel">详情 / 日志</button>
+  <button id="btnCloud">云存档</button>
+  <button id="btnBoard">战绩榜</button>
+  <span id="userTag" class="hint"></span>
   <span id="modeTag" class="hint"></span>
 </div>
 <div class="workspace">
@@ -154,9 +168,40 @@
     </div>
   </aside>
 </div>
+<div id="loginModal" class="modal">
+  <div class="modal-card">
+    <h3>登录以保存对局与战绩</h3>
+    <label>邮箱</label>
+    <input id="loginEmail" type="email" placeholder="name@example.com" autocomplete="email">
+    <label>验证码</label>
+    <input id="loginCode" type="text" inputmode="numeric" placeholder="收到邮件后填入验证码">
+    <div class="msg" id="loginMsg"></div>
+    <div class="actions">
+      <button type="button" id="btnSendCode">获取验证码</button>
+      <button type="button" id="btnVerify" class="primary">登录 / 注册</button>
+    </div>
+    <div class="actions"><button type="button" id="btnCloseLogin">关闭</button></div>
+  </div>
+</div>
+<div id="boardModal" class="modal">
+  <div class="modal-card">
+    <h3>战绩榜（最近 10 条）</h3>
+    <div id="boardList"></div>
+    <div class="msg" id="boardMsg"></div>
+    <div class="actions"><button type="button" id="btnCloseBoard">关闭</button></div>
+  </div>
+</div>
 <script>
 const LEVEL = __LEVEL_DATA__;
 const ASSET_MAP = __ASSETS__;
+const CLOUD_CONFIG = {
+  endpoint: "https://node-capture-sandbox.app.workbuddy.host",
+  oauthRelayBaseUrl: "https://www.workbuddy.cn/v2/as/genie-baas/oauth",
+  publishableKey: "wbpk_Ued3WT2UvE8TAGMoTcYPdz_l0864ClK3IlYy0Y1e235AbMTqUHwb1Wc",
+};
+const cloud = window.WorkBuddyCloud
+  ? WorkBuddyCloud.createWorkBuddyCloud(CLOUD_CONFIG)
+  : null;
 const assetPath = (rel) => ASSET_MAP[rel] || rel;
 const W = 1000, H = W * LEVEL.map_size[1] / LEVEL.map_size[0];
 const DT = 0.1, SPEED = 0.25, UPGRADE_DURATION = 5.0;
@@ -349,6 +394,8 @@ async function advance(ticks) {
   }
   syncMarchProgress();
   renderAll();
+  if (cloudSession && (S.tick - lastCloudSaveTick >= 20 || S.winner)) saveCloud(true);
+  if (cloudSession) recordMatchIfNeeded();
 }
 async function resetGame() {
   if (playTimer) togglePlay();
@@ -621,6 +668,123 @@ $("chkHit").onchange = resizeHits;
 $("chkRoads").onchange = renderRoads;
 window.addEventListener("resize", resizeHits);
 
+/* ---------- 云服务：登录 / 对局存档 / 战绩榜 ---------- */
+let cloudSession = null, pendingOtp = null, recordedWinner = null, lastCloudSaveTick = -999;
+function cloudErr(err) {
+  if (!err) return "操作失败";
+  if (err.code === "42501") return "没有权限，请确认已登录且是该记录的拥有者";
+  if (err.code === "42P01") return "云端数据表尚未创建";
+  if (err.code === "23505") return "记录已存在";
+  return err.message || "云服务暂不可用";
+}
+async function restoreCloudSession() {
+  if (!cloud) { $("userTag").textContent = "云服务未加载"; return; }
+  const { data, error } = await cloud.auth.getSession();
+  if (error) { $("userTag").textContent = "云服务连接异常"; return; }
+  cloudSession = data || null;
+  $("userTag").textContent = cloudSession ? "已登录：" + (cloudSession.user?.name || "玩家") : "";
+  if (cloudSession) await loadCloud(true);
+}
+async function ensureCloudSession() {
+  if (!cloud) { $("hint").textContent = "云服务未加载，请检查网络后刷新"; return null; }
+  if (cloudSession) return cloudSession;
+  const { data, error } = await cloud.auth.getSession();
+  if (!error && data) {
+    cloudSession = data;
+    $("userTag").textContent = "已登录：" + (data.user?.name || "玩家");
+    return data;
+  }
+  $("loginMsg").style.color = "";
+  $("loginMsg").textContent = "请先获取邮箱验证码登录";
+  $("loginModal").classList.add("open");
+  return null;
+}
+async function saveCloud(silent) {
+  const session = await ensureCloudSession();
+  if (!session) return false;
+  const { error } = await cloud.database.from("game_saves")
+    .upsert({ slot: "main", state: S }, { onConflict: "owner_id,slot" });
+  if (error) { $("hint").textContent = "云存档失败：" + cloudErr(error); return false; }
+  lastCloudSaveTick = S.tick;
+  if (!silent) $("hint").textContent = "对局已保存到云端";
+  return true;
+}
+async function loadCloud(silent) {
+  const session = await ensureCloudSession();
+  if (!session) return false;
+  const { data, error } = await cloud.database.from("game_saves")
+    .select("state, updated_at").eq("slot", "main").maybeSingle();
+  if (error) { $("hint").textContent = "读取云存档失败：" + cloudErr(error); return false; }
+  if (!data || !data.state) { if (!silent) $("hint").textContent = "云端还没有存档"; return false; }
+  const r = await api("/api/restore", { state: data.state });
+  if (!r.ok) { $("hint").textContent = "云存档与当前地图不兼容"; return false; }
+  S = r.state; source = null; recordedWinner = null;
+  for (const k in displayProgress) delete displayProgress[k];
+  for (const k in targetProgress) delete targetProgress[k];
+  syncMarchProgress(); renderAll();
+  if (!silent) $("hint").textContent = "已恢复云端存档（tick=" + S.tick + "）";
+  return true;
+}
+async function recordMatchIfNeeded() {
+  if (!S.winner || recordedWinner === S.winner || !cloudSession) return;
+  recordedWinner = S.winner;
+  const playerNodes = Object.values(S.nodes).filter(n => n.owner === "player").length;
+  const { error } = await cloud.database.from("match_records").insert({
+    result: S.winner, ticks: S.tick, elapsed: S.elapsed || 0, player_nodes: playerNodes,
+    owner_name: cloudSession.user?.name || null,
+  });
+  if (error) $("hint").textContent = "战绩上传失败：" + cloudErr(error);
+}
+$("btnSendCode").onclick = async () => {
+  if (!cloud) { $("loginMsg").textContent = "云服务未加载"; return; }
+  const email = $("loginEmail").value.trim();
+  if (!email) { $("loginMsg").textContent = "请输入邮箱"; return; }
+  $("btnSendCode").disabled = true;
+  const sent = await cloud.auth.sendOtp({ email });
+  $("btnSendCode").disabled = false;
+  if (sent.error) { $("loginMsg").style.color = ""; $("loginMsg").textContent = cloudErr(sent.error); return; }
+  pendingOtp = { email, verificationId: sent.data.verificationId, isExistingUser: sent.data.isExistingUser };
+  $("loginMsg").style.color = "#166534";
+  $("loginMsg").textContent = "验证码已发送，请查收邮件";
+};
+$("btnVerify").onclick = async () => {
+  if (!cloud) return;
+  const p = pendingOtp, code = $("loginCode").value.trim();
+  if (!p || p.email !== $("loginEmail").value.trim()) {
+    $("loginMsg").style.color = ""; $("loginMsg").textContent = "请先获取当前邮箱的验证码"; return;
+  }
+  if (!code) { $("loginMsg").style.color = ""; $("loginMsg").textContent = "请输入验证码"; return; }
+  const done = await cloud.auth.verifyOtp({
+    email: p.email, verificationId: p.verificationId, isExistingUser: p.isExistingUser, token: code,
+  });
+  if (done.error) { $("loginMsg").style.color = ""; $("loginMsg").textContent = cloudErr(done.error); return; }
+  pendingOtp = null; cloudSession = done.data;
+  $("userTag").textContent = "已登录：" + (done.data.user?.name || "玩家");
+  $("loginModal").classList.remove("open");
+  $("hint").textContent = "登录成功，正在同步云端存档…";
+  await loadCloud(true);
+};
+$("btnCloseLogin").onclick = () => $("loginModal").classList.remove("open");
+$("btnCloud").onclick = async () => {
+  const session = await ensureCloudSession();
+  if (!session) return;
+  if (confirm("确定保存到云端？点“取消”则从云端恢复存档")) await saveCloud(false);
+  else await loadCloud(false);
+};
+$("btnBoard").onclick = async () => {
+  $("boardModal").classList.add("open");
+  $("boardList").innerHTML = "加载中…"; $("boardMsg").textContent = "";
+  if (!cloud) { $("boardList").innerHTML = ""; $("boardMsg").textContent = "云服务未加载"; return; }
+  const { data, error } = await cloud.database.from("match_records")
+    .select("owner_name, result, ticks, elapsed, player_nodes, created_at")
+    .order("created_at", { ascending: false }).limit(10);
+  if (error) { $("boardList").innerHTML = ""; $("boardMsg").textContent = cloudErr(error); return; }
+  $("boardList").innerHTML = (data || []).map(r =>
+    `<div class="lb-row"><span>${r.owner_name || "玩家"} · ${r.result === "player" ? "蓝方胜" : "红方胜"}</span><span>${r.ticks} tick · ${r.player_nodes} 节点</span></div>`
+  ).join("") || '<div class="lb-row">暂无战绩</div>';
+};
+$("btnCloseBoard").onclick = () => $("boardModal").classList.remove("open");
+
 async function boot() {
   $("mapBg").src = assetPath(LEVEL.map_bg);
   try {
@@ -633,6 +797,7 @@ async function boot() {
   } catch (_) { MODE = "local"; }
   if (MODE === "local") { S.changes = []; $("modeTag").textContent = "静态预览"; }
   syncMarchProgress(); renderAll(); animate();
+  restoreCloudSession();
 }
 boot();
 </script>
