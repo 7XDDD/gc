@@ -132,7 +132,7 @@
   <button id="btnLandscape">横屏</button>
   <label><input type="checkbox" id="chkSafe" checked> 安全区</label>
   <label><input type="checkbox" id="chkHit" checked> 热区</label>
-  <label><input type="checkbox" id="chkRoads" checked> 折点</label>
+  <label><input type="checkbox" id="chkRoads"> 路线折点</label>
   <button id="btnPanel">详情 / 日志</button>
   <button id="btnCloud">云存档</button>
   <button id="btnBoard">战绩榜</button>
@@ -457,20 +457,18 @@ async function resetGame() {
 /* ---------- 渲染 ---------- */
 function renderRoads() {
   const el = $("roads"); el.innerHTML = "";
+  if (!$("chkRoads").checked) return;
   for (const road of LEVEL.roads) {
     const pts = roadPoints(road).map(p => p.join(",")).join(" ");
-    const [c1, c2] = road.surface === "bridge" ? ["#6b4423", "#c9955b"] : ["#9b7d55", "#e0c79b"];
-    for (const [stroke, width, opacity] of [[c1, road.width*W+3, .72], [c2, road.width*W-1, .8]]) {
-      const p = document.createElementNS(NS, "polyline");
-      p.setAttribute("points", pts); p.setAttribute("fill", "none");
-      p.setAttribute("stroke", stroke); p.setAttribute("stroke-width", width);
-      p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round");
-      p.setAttribute("opacity", opacity); el.appendChild(p);
-    }
-    if ($("chkRoads").checked) for (const p of road.waypoints) {
+    const p = document.createElementNS(NS, "polyline");
+    p.setAttribute("points", pts); p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "#fff7ed"); p.setAttribute("stroke-width", 4);
+    p.setAttribute("stroke-dasharray", "12 9"); p.setAttribute("opacity", "0.85");
+    el.appendChild(p);
+    for (const pt of road.waypoints) {
       const c = document.createElementNS(NS, "circle");
-      c.setAttribute("cx", p[0]*W); c.setAttribute("cy", p[1]*H); c.setAttribute("r", 5);
-      c.setAttribute("fill", "#f59e0b"); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", 1.5);
+      c.setAttribute("cx", pt[0]*W); c.setAttribute("cy", pt[1]*H); c.setAttribute("r", 6);
+      c.setAttribute("fill", "#f59e0b"); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", 2);
       el.appendChild(c);
     }
   }
