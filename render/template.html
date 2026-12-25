@@ -85,6 +85,23 @@
   .faction-enemy { color: var(--enemy); font-weight: 600; }
   .faction-neutral { color: var(--neutral); font-weight: 600; }
   .hint { color: var(--muted); font-size: 12px; }
+  #btnPanel { display: none; }
+  @media (max-width: 760px) {
+    .toolbar { padding: 6px 8px; gap: 5px; }
+    .toolbar button, .toolbar select { padding: 5px 8px; font-size: 12px; }
+    .toolbar label { font-size: 12px; }
+    .workspace { flex-direction: column; padding: 6px; gap: 6px; align-items: center; max-width: 100%; overflow-x: hidden; }
+    .device { flex: none; max-width: 100%; border-width: 3px; }
+    .device.portrait { width: 100%; height: auto; aspect-ratio: 9 / 16; }
+    .device.landscape { width: 100%; height: auto; }
+    .panel { width: 100%; flex: none; gap: 6px; }
+    .panel .card { padding: 8px 10px; }
+    .panel .card h2 { font-size: 13px; margin-bottom: 4px; }
+    #hint { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    #detail, .panel .card:nth-child(2) { display: none; }
+    .panel.expanded #detail, .panel.expanded .card:nth-child(2) { display: block; }
+    #btnPanel { display: inline-flex; }
+  }
 </style>
 </head>
 <body>
@@ -104,6 +121,7 @@
   <label><input type="checkbox" id="chkSafe" checked> 安全区</label>
   <label><input type="checkbox" id="chkHit" checked> 热区</label>
   <label><input type="checkbox" id="chkRoads" checked> 折点</label>
+  <button id="btnPanel">详情 / 日志</button>
   <span id="modeTag" class="hint"></span>
 </div>
 <div class="workspace">
@@ -593,6 +611,11 @@ $("btnAi").onclick = async () => {
 };
 $("btnPortrait").onclick = () => { $("device").className = "device portrait"; $("btnPortrait").classList.add("active"); $("btnLandscape").classList.remove("active"); applySafe(); requestAnimationFrame(resizeHits); };
 $("btnLandscape").onclick = () => { $("device").className = "device landscape"; $("btnLandscape").classList.add("active"); $("btnPortrait").classList.remove("active"); applySafe(); requestAnimationFrame(resizeHits); };
+$("btnPanel").onclick = () => {
+  const p = document.querySelector(".panel");
+  p.classList.toggle("expanded");
+  $("btnPanel").textContent = p.classList.contains("expanded") ? "收起详情" : "详情 / 日志";
+};
 $("chkSafe").onchange = applySafe;
 $("chkHit").onchange = resizeHits;
 $("chkRoads").onchange = renderRoads;
