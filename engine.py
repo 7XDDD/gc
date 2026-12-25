@@ -24,7 +24,7 @@ __all__ = [
     "Faction", "NodeType", "UpgradeInterruptPolicy", "GameConfig",
     "Node", "MarchOrder", "Command", "GameState", "DecisionPolicy",
     "SandboxEngine", "NodeProfile", "NODE_PROFILES", "UPGRADE_DURATION",
-    "validate_graph", "DemoSandboxEngine",
+    "ENCOUNTER_LATE_BONUS", "validate_graph", "DemoSandboxEngine",
 ]
 
 
@@ -55,6 +55,7 @@ NODE_PROFILES: dict[NodeType, NodeProfile] = {
 }
 
 UPGRADE_DURATION: float = 5.0  # 双满后升级所需蓄力秒数
+ENCOUNTER_LATE_BONUS: float = 1.15  # 途中遭遇战：后发方有效战力加成
 _EPS: float = 1e-9
 
 
@@ -178,6 +179,7 @@ class DemoSandboxEngine(SandboxEngine):
                 target_id=cmd.target_id,
                 troops=actual_troops,
                 resource_cargo=cost_res,
+                issued_tick=state.tick,
             )
             seq += 1
             state.marches.append(march)
@@ -231,17 +233,100 @@ class DemoSandboxEngine(SandboxEngine):
 
     def _advance_marches(self, state: GameState) -> None:
         dt = self.config.tick_dt
+        prev_progress: dict[str, float] = {}
+        for march in state.marches:
+            prev_progress[march.id] = march.progress
+            march.progress += march.speed * dt
+
+        # 相向敌对兵团在路上相遇时先结算遭遇战，再结算到达
+        self._resolve_encounters(state, prev_progress, dt)
+
         arrivals: list[tuple[float, str, MarchOrder]] = []
         for march in state.marches:
-            prev = march.progress
-            march.progress += march.speed * dt
             if march.progress >= 1.0:
+                prev = prev_progress[march.id]
                 delta = march.speed * dt
                 # 按本 tick 内实际到达先后排序；同刻按 march.id 保证确定性
                 arrival_fraction = max(0.0, (1.0 - prev) / delta) if delta > 0 else 0.0
                 arrivals.append((arrival_fraction, march.id, march))
         arrivals.sort(key=lambda item: (item[0], item[1]))
         self._arrivals = [m for _, _, m in arrivals]
+
+    def _resolve_encounters(
+        self, state: GameState, prev_progress: dict[str, float], dt: float
+    ) -> None:
+        """同一条边相向而行的敌对兵团，位置交叉即在路上结算战斗。
+
+        后发方（issued_tick 更大，同 tick 则 id 更大）获得 ENCOUNTER_LATE_BONUS 战力加成。
+        按本 tick 内相遇时刻排序，逐对处理；每条兵团每 tick 最多参与一次遭遇战。
+        """
+        alive = {m.id: m for m in state.marches}
+        ids = list(alive)
+        pairs: list[tuple[float, str, str, MarchOrder, MarchOrder]] = []
+        for i, a in enumerate(ids):
+            ma = alive[a]
+            for b in ids[i + 1:]:
+                mb = alive[b]
+                if ma.owner == mb.owner:
+                    continue
+                if ma.source_id != mb.target_id or ma.target_id != mb.source_id:
+                    continue
+                pa = prev_progress[ma.id] + ma.speed * dt
+                pb = prev_progress[mb.id] + mb.speed * dt
+                if pa + pb < 1.0 - _EPS:
+                    continue
+                denom = (ma.speed + mb.speed) * dt
+                meet_fraction = (
+                    max(0.0, min(1.0, (1.0 - prev_progress[ma.id] - prev_progress[mb.id]) / denom))
+                    if denom > 0 else 0.0
+                )
+                pairs.append((meet_fraction, min(a, b), max(a, b), ma, mb))
+        pairs.sort(key=lambda item: (item[0], item[1], item[2]))
+        removed: set[str] = set()
+        for _, _, _, ma, mb in pairs:
+            if ma.id in removed or mb.id in removed:
+                continue
+            self._resolve_one_encounter(state, ma, mb, removed)
+        if removed:
+            state.marches = [m for m in state.marches if m.id not in removed]
+
+    def _resolve_one_encounter(
+        self, state: GameState, ma: MarchOrder, mb: MarchOrder, removed: set[str]
+    ) -> None:
+        if (ma.issued_tick, ma.id) > (mb.issued_tick, mb.id):
+            late, early = ma, mb
+        else:
+            late, early = mb, ma
+        early_power = early.troops
+        late_power = late.troops * ENCOUNTER_LATE_BONUS
+        if late_power > early_power:
+            winner, loser = late, early
+            remain = (late_power - early_power) / ENCOUNTER_LATE_BONUS
+        elif early_power > late_power:
+            winner, loser = early, late
+            remain = early_power - late_power
+        else:
+            winner, loser = None, None
+            remain = 0.0
+
+        if winner is not None:
+            winner.troops = max(0.0, remain)
+            removed.add(loser.id)
+            loser.resource_cargo = 0.0  # 败方辎重在路上销毁
+            state.events.append(
+                f"tick={state.tick} 途中遭遇 {early.id!r} vs {late.id!r} [边 {ma.source_id}->{ma.target_id}]: "
+                f"后发加成 {ENCOUNTER_LATE_BONUS:.2f}x, {winner.id!r} 胜, "
+                f"剩余 {winner.troops:.2f}, {loser.id!r} 全灭且 cargo 销毁"
+            )
+        else:
+            removed.add(ma.id)
+            removed.add(mb.id)
+            ma.resource_cargo = 0.0
+            mb.resource_cargo = 0.0
+            state.events.append(
+                f"tick={state.tick} 途中遭遇 {early.id!r} vs {late.id!r} [边 {ma.source_id}->{ma.target_id}]: "
+                f"后发加成 {ENCOUNTER_LATE_BONUS:.2f}x, 双方同归于尽, cargo 销毁"
+            )
 
     def _resolve_arrivals_fifo(self, state: GameState) -> None:
         arrivals = self._arrivals

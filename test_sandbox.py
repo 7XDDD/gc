@@ -433,5 +433,107 @@ class TestGrowthAndVictory(unittest.TestCase):
         self.assertIsNotNone(a.winner)
 
 
+class TestEncounters(unittest.TestCase):
+    def test_opposing_enemy_marches_clash_on_road_with_late_bonus(self):
+        """相向敌对兵团在路上交叉即结算；后发方带 1.15x 加成，可反杀兵力略多的先发方。"""
+        from engine import ENCOUNTER_LATE_BONUS
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph())
+        before = copy.deepcopy(state.nodes)
+        m_early = MarchOrder(
+            id="m_early", owner=Faction.PLAYER, source_id="P", target_id="E",
+            troops=10.0, resource_cargo=5.0, progress=0.48, speed=0.25, issued_tick=0,
+        )
+        m_late = MarchOrder(
+            id="m_late", owner=Faction.ENEMY, source_id="E", target_id="P",
+            troops=9.0, resource_cargo=4.0, progress=0.48, speed=0.25, issued_tick=1,
+        )
+        state.marches = [m_early, m_late]
+        engine._advance_marches(state)
+
+        # 9 * 1.15 = 10.35 > 10 -> 后发 m_late 胜，剩余 (10.35 - 10) / 1.15
+        self.assertEqual([m.id for m in state.marches], ["m_late"])
+        self.assertAlmostEqual(m_late.troops, (9.0 * ENCOUNTER_LATE_BONUS - 10.0) / ENCOUNTER_LATE_BONUS, places=6)
+        self.assertAlmostEqual(m_late.resource_cargo, 4.0)  # 胜方辎重继续前进
+        self.assertEqual(m_early.resource_cargo, 0.0)       # 败方辎重销毁
+        self.assertEqual(state.nodes, before)               # 路上结算，未触达节点
+        self.assertTrue(any("途中遭遇" in e and "后发加成" in e for e in state.events))
+
+    def test_late_bonus_not_applied_to_early_faction(self):
+        """同为 10 兵，后发方凭加成胜出；若双方同 tick 发令则先发/后发按 id 决定且无平局误判。"""
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph())
+        state.marches = [
+            MarchOrder(id="a", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=10.0, resource_cargo=3.0, progress=0.48, issued_tick=0),
+            MarchOrder(id="b", owner=Faction.ENEMY, source_id="E", target_id="P",
+                       troops=10.0, resource_cargo=2.0, progress=0.48, issued_tick=0),
+        ]
+        engine._advance_marches(state)
+        # 同 tick 发令，id 较大者 b 视为后发 -> 10*1.15 > 10
+        self.assertEqual([m.id for m in state.marches], ["b"])
+        self.assertAlmostEqual(state.marches[0].troops, (10.0 * 1.15 - 10.0) / 1.15, places=6)
+
+    def test_same_faction_opposing_marches_do_not_clash(self):
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph())
+        state.marches = [
+            MarchOrder(id="a", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=10.0, resource_cargo=3.0, progress=0.48, issued_tick=0),
+            MarchOrder(id="b", owner=Faction.PLAYER, source_id="E", target_id="P",
+                       troops=10.0, resource_cargo=2.0, progress=0.48, issued_tick=1),
+        ]
+        engine._advance_marches(state)
+        self.assertEqual(len(state.marches), 2)
+        self.assertFalse(any("途中遭遇" in e for e in state.events))
+
+    def test_non_opposing_marches_do_not_clash(self):
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = pair_graph()
+        nodes["X"] = Node(id="X", owner=Faction.ENEMY, node_type=NodeType.NORMAL,
+                          troops=10.0, neighbors=["P"])
+        nodes["P"].neighbors.append("X")
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="a", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=10.0, resource_cargo=3.0, progress=0.48, issued_tick=0),
+            MarchOrder(id="b", owner=Faction.ENEMY, source_id="X", target_id="P",
+                       troops=10.0, resource_cargo=2.0, progress=0.48, issued_tick=1),
+        ]
+        engine._advance_marches(state)
+        self.assertEqual(len(state.marches), 2)
+        self.assertFalse(any("途中遭遇" in e for e in state.events))
+
+    def test_encounter_tie_annihilates_both(self):
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph())
+        m1 = MarchOrder(id="a", owner=Faction.PLAYER, source_id="P", target_id="E",
+                        troops=10.0, resource_cargo=3.0, progress=0.48, issued_tick=0)
+        m2 = MarchOrder(id="b", owner=Faction.ENEMY, source_id="E", target_id="P",
+                        troops=10.0 / 1.15, resource_cargo=2.0, progress=0.48, issued_tick=1)
+        state.marches = [m1, m2]
+        engine._advance_marches(state)
+        self.assertEqual(state.marches, [])
+        self.assertEqual(m1.resource_cargo, 0.0)
+        self.assertEqual(m2.resource_cargo, 0.0)
+        self.assertTrue(any("同归于尽" in e for e in state.events))
+
+    def test_encounter_then_survivor_arrives_with_remaining_troops(self):
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph(enemy_troops=1.0))
+        state.marches = [
+            MarchOrder(id="a", owner=Faction.PLAYER, source_id="P", target_id="E",
+                       troops=20.0, resource_cargo=4.0, progress=0.99, issued_tick=0),
+            MarchOrder(id="b", owner=Faction.ENEMY, source_id="E", target_id="P",
+                       troops=5.0, resource_cargo=2.0, progress=0.99, issued_tick=1),
+        ]
+        engine.step(state, {})
+        # 遭遇先扣：20 - 5*1.15 = 14.25；再到达攻城：E Lv1 NORMAL 守军 1 -> 胜，剩余 13.25
+        self.assertEqual(state.nodes["E"].owner, Faction.PLAYER)
+        self.assertAlmostEqual(state.nodes["E"].troops, 14.25 - 1.0, places=3)
+        self.assertTrue(any("途中遭遇" in e for e in state.events))
+        self.assertTrue(any("攻城成功" in e for e in state.events))
+
+
 if __name__ == "__main__":
     unittest.main()

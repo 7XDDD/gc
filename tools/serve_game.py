@@ -72,6 +72,10 @@ class Session:
                 m = re.search(r"节点 '([^']+)' 升级至 Lv\.(\d+)", ev)
                 if m:
                     out.append({"type": "upgrade", "node_id": m.group(1), "level": int(m.group(2))})
+            elif "途中遭遇" in ev:
+                e = re.search(r"\[边 (\w+)->(\w+)\]", ev)
+                if e:
+                    out.append({"type": "encounter", "edge": [e.group(1), e.group(2)]})
         return out
 
     def step(self, ticks: int = 1):

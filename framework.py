@@ -62,6 +62,7 @@ class MarchOrder:
     resource_cargo: float
     progress: float = 0.0   # 0.0 -> 1.0
     speed: float = 0.25
+    issued_tick: int = 0    # 发令 tick，用于途中遭遇战判定先发/后发
 
 
 @dataclass

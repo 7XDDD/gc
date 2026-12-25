@@ -69,6 +69,7 @@
   .float.capture-neutral { color: #e2e8f0; }
   .float.loss { color: #fdba74; }
   .float.upgrade { color: #fde047; }
+  .float.encounter { color: #fef08a; background: rgba(120,53,15,.72); padding: 2px 6px; border-radius: 4px; font-size: 12px; }
   @keyframes floatUp { 0% { opacity: 0; transform: translate(-50%, 0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -54px); } }
   .banner { position: absolute; top: 44%; left: 50%; transform: translate(-50%,-50%); z-index: 32; padding: 14px 26px; border-radius: 10px; background: rgba(20,28,22,.92); color: #fff; font-size: 18px; font-weight: 700; }
   .panel { width: 294px; flex: none; display: flex; flex-direction: column; gap: 10px; }
@@ -204,7 +205,7 @@ const cloud = window.WorkBuddyCloud
   : null;
 const assetPath = (rel) => ASSET_MAP[rel] || rel;
 const W = 1000, H = W * LEVEL.map_size[1] / LEVEL.map_size[0];
-const DT = 0.1, SPEED = 0.25, UPGRADE_DURATION = 5.0;
+const DT = 0.1, SPEED = 0.25, UPGRADE_DURATION = 5.0, ENCOUNTER_LATE_BONUS = 1.15;
 const NS = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
 const FACTION_CN = { player: "蓝方", enemy: "红方", neutral: "中立" };
@@ -279,7 +280,7 @@ function localDispatch(cmds, changes) {
     n.resource -= cost; n.troops -= actual;
     const id = `m-${String(S.tick).padStart(6,"0")}-${String(marchSeq++).padStart(4,"0")}`;
     S.marches.push({ id, owner: n.owner, from_id: n.id, to_id: cmd.target_id,
-      troops: +actual.toFixed(4), cargo: +cost.toFixed(4), progress: 0 });
+      troops: +actual.toFixed(4), cargo: +cost.toFixed(4), progress: 0, issued_tick: S.tick });
     S.events.push(`tick=${S.tick} 出兵 '${id}': '${n.id}' -> '${cmd.target_id}' troops=${actual.toFixed(2)}, cargo=${cost.toFixed(2)}`);
   }
 }
@@ -325,6 +326,47 @@ function localResolveOne(m, changes) {
     changes.push({ type: "loss", node_id: t.id, cargo: true });
   }
 }
+function localResolveEncounters(prevProgress, changes) {
+  const alive = Object.fromEntries(S.marches.map(m => [m.id, m]));
+  const ids = Object.keys(alive), pairs = [];
+  for (let i = 0; i < ids.length; i++) {
+    const ma = alive[ids[i]];
+    for (let j = i + 1; j < ids.length; j++) {
+      const mb = alive[ids[j]];
+      if (ma.owner === mb.owner) continue;
+      if (ma.source_id !== mb.target_id || ma.target_id !== mb.source_id) continue;
+      const pa = prevProgress[ma.id] + SPEED * DT, pb = prevProgress[mb.id] + SPEED * DT;
+      if (pa + pb < 1 - 1e-9) continue;
+      const denom = 2 * SPEED * DT;
+      const t = denom > 0 ? Math.max(0, Math.min(1, (1 - prevProgress[ma.id] - prevProgress[mb.id]) / denom)) : 0;
+      pairs.push({ t, a: Math.min(ma.id, mb.id), b: Math.max(ma.id, mb.id), ma, mb });
+    }
+  }
+  pairs.sort((x, y) => x.t - y.t || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+  const removed = new Set();
+  for (const p of pairs) {
+    if (removed.has(p.ma.id) || removed.has(p.mb.id)) continue;
+    const { ma, mb } = p;
+    const ta = ma.issued_tick || 0, tb = mb.issued_tick || 0;
+    const late = (ta > tb || (ta === tb && ma.id > mb.id)) ? ma : mb;
+    const early = late === ma ? mb : ma;
+    const ep = early.troops, lp = late.troops * ENCOUNTER_LATE_BONUS;
+    if (lp > ep) {
+      late.troops = Math.max(0, (lp - ep) / ENCOUNTER_LATE_BONUS);
+      removed.add(early.id); early.cargo = 0;
+      S.events.push(`tick=${S.tick} 途中遭遇 ${early.id} vs ${late.id} [边 ${ma.source_id}->${ma.target_id}]: 后发加成 ${ENCOUNTER_LATE_BONUS.toFixed(2)}x, ${late.id} 胜, 剩余 ${late.troops.toFixed(2)}, ${early.id} 全灭且 cargo 销毁`);
+    } else if (ep > lp) {
+      early.troops = Math.max(0, ep - lp);
+      removed.add(late.id); late.cargo = 0;
+      S.events.push(`tick=${S.tick} 途中遭遇 ${early.id} vs ${late.id} [边 ${ma.source_id}->${ma.target_id}]: 后发加成 ${ENCOUNTER_LATE_BONUS.toFixed(2)}x, ${early.id} 胜, 剩余 ${early.troops.toFixed(2)}, ${late.id} 全灭且 cargo 销毁`);
+    } else {
+      removed.add(ma.id); removed.add(mb.id); ma.cargo = 0; mb.cargo = 0;
+      S.events.push(`tick=${S.tick} 途中遭遇 ${early.id} vs ${late.id} [边 ${ma.source_id}->${ma.target_id}]: 后发加成 ${ENCOUNTER_LATE_BONUS.toFixed(2)}x, 双方同归于尽, cargo 销毁`);
+    }
+    changes.push({ type: "encounter", edge: [ma.source_id, ma.target_id] });
+  }
+  if (removed.size) S.marches = S.marches.filter(m => !removed.has(m.id));
+}
 function localTick(n = 1) {
   const changes = [];
   for (let k = 0; k < n; k++) {
@@ -339,10 +381,14 @@ function localTick(n = 1) {
     }
     localDispatch(cmds, changes);
     localGrowAndUpgrade(changes);
+    const prevProgress = {};
+    for (const m of S.marches) {
+      prevProgress[m.id] = m.progress; m.progress += SPEED * DT;
+    }
+    localResolveEncounters(prevProgress, changes);
     const arrivals = [];
     for (const m of S.marches) {
-      const prev = m.progress; m.progress += SPEED * DT;
-      if (m.progress >= 1) arrivals.push({ frac: Math.max(0, (1 - prev) / (SPEED * DT)), id: m.id, m });
+      if (m.progress >= 1) arrivals.push({ frac: Math.max(0, (1 - prevProgress[m.id]) / (SPEED * DT)), id: m.id, m });
     }
     arrivals.sort((a,b) => a.frac - b.frac || a.id.localeCompare(b.id));
     const ids = new Set(arrivals.map(a => a.id));
@@ -557,11 +603,23 @@ function floatText(nodeId, text, cls) {
   $("floats").appendChild(el);
   setTimeout(() => el.remove(), 1650);
 }
+function floatEdge(edge, text, cls) {
+  const road = LEVEL.roads.find(r => (r.from_id===edge[0] && r.to_id===edge[1]) || (r.to_id===edge[0] && r.from_id===edge[1]));
+  if (!road) return;
+  const [x, y] = samplePolyline(roadPoints(road), 0.5);
+  const el = document.createElement("div");
+  el.className = "float " + cls;
+  el.textContent = text;
+  el.style.left = x/W*100 + "%"; el.style.top = y/H*100 + "%";
+  $("floats").appendChild(el);
+  setTimeout(() => el.remove(), 1650);
+}
 function emitChangeFloats(changes) {
   for (const c of changes || []) {
     if (c.type === "capture") floatText(c.node_id, `易主 · ${FACTION_CN[c.faction] || c.faction}占领`, `capture-${c.faction}`);
     else if (c.type === "loss") floatText(c.node_id, c.cargo === true ? "货物销毁 · 辎重清零" : `货物销毁 -${c.cargo}`, "loss");
     else if (c.type === "upgrade") floatText(c.node_id, `升级 Lv.${c.level}`, "upgrade");
+    else if (c.type === "encounter") floatEdge(c.edge, "途中遭遇 · 后发加成", "encounter");
   }
 }
 function renderDetail() {
