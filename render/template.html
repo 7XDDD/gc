@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>节点占领策略沙盒 · 关卡元数据预览</title>
+<style>
+  :root {
+    --bg: #f4f6f4; --panel: #ffffff; --line: #d8e0d8; --text: #1f2d24;
+    --player: #2b6cb0; --enemy: #c53030; --neutral: #718096;
+    --safe: #22c55e; --hit: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 system-ui, "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .toolbar button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #f8faf8; color: var(--text); cursor: pointer; }
+  .toolbar button.active { background: #1f2d24; color: #fff; border-color: #1f2d24; }
+  .toolbar label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .toolbar .spacer { flex: 1; }
+  .workspace { display: flex; gap: 18px; padding: 18px; align-items: flex-start; justify-content: center; }
+  .device-wrap { display: flex; justify-content: center; align-items: center; min-width: 0; }
+  .device { position: relative; overflow: hidden; border: 4px solid #27362c; border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,.18); background: #2c3c2f; }
+  .device.portrait { height: min(88vh, 920px); aspect-ratio: 9 / 16; }
+  .device.landscape { width: min(84vw, 1100px); aspect-ratio: 16 / 9; }
+  .safe-zone { position: absolute; border: 2px dashed var(--safe); border-radius: 6px; pointer-events: none; z-index: 20; }
+  .safe-zone::after { content: "安全区"; position: absolute; top: 2px; left: 4px; font-size: 10px; color: #14532d; background: rgba(255,255,255,.75); padding: 0 4px; border-radius: 3px; }
+  .map-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  .device.landscape .map-layer { left: 50%; height: 100%; width: auto; aspect-ratio: 9 / 16; transform: translateX(-50%); }
+  .map-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+  .roads { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .node { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; pointer-events: none; z-index: 6; }
+  .node .building { width: 13%; height: auto; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(0,0,0,.35)); }
+  .node .soldiers { display: flex; gap: 1px; margin-top: -2px; }
+  .node .soldier { width: 2.1%; height: auto; filter: drop-shadow(0 1px 2px rgba(0,0,0,.4)); }
+  .node .tag { margin-top: 2px; padding: 1px 4px; font-size: 9px; line-height: 1.35; color: #fff; background: rgba(20,28,22,.78); border-radius: 4px; white-space: nowrap; }
+  .hits { position: absolute; inset: 0; z-index: 12; }
+  .hit { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; border: 2px dashed transparent; cursor: pointer; }
+  .hit.visible { border-color: var(--hit); background: rgba(245,158,11,.16); }
+  .hit.selected { border: 3px solid #fff; box-shadow: 0 0 0 2px var(--hit); }
+  .march { position: absolute; transform: translate(-50%, -50%); z-index: 10; pointer-events: none; }
+  .march img { width: 22px; height: auto; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+  .panel { width: 290px; flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .panel h2 { margin: 0 0 8px; font-size: 15px; }
+  .panel .row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #e7ece7; }
+  .panel .row span:first-child { color: #627268; }
+  .panel .hint { margin-top: 12px; color: #627268; font-size: 12px; }
+  .faction-player { color: var(--player); font-weight: 600; }
+  .faction-enemy { color: var(--enemy); font-weight: 600; }
+  .faction-neutral { color: var(--neutral); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <button id="btnPortrait" class="active">竖屏 9:16</button>
+  <button id="btnLandscape">横屏 16:9</button>
+  <label><input type="checkbox" id="chkSafe" checked> 安全区</label>
+  <label><input type="checkbox" id="chkHit" checked> 点击热区</label>
+  <label><input type="checkbox" id="chkRoads" checked> 道路折点</label>
+  <button id="btnMarch">演示行军切片</button>
+  <span class="spacer"></span>
+  <span id="status"></span>
+</div>
+<div class="workspace">
+  <div class="device-wrap">
+    <div id="device" class="device portrait">
+      <div id="safeZone" class="safe-zone"></div>
+      <div id="mapLayer" class="map-layer">
+        <img id="mapBg" class="map-bg" alt="地图底图">
+        <svg id="roads" class="roads" viewBox="0 0 1000 1777.78" preserveAspectRatio="none"></svg>
+        <div id="nodes"></div>
+        <div id="marches"></div>
+        <div id="hits" class="hits"></div>
+      </div>
+    </div>
+  </div>
+  <aside class="panel">
+    <h2>节点详情 <span id="selId" style="color:#718096;font-weight:400"></span></h2>
+    <div id="detail"></div>
+    <div class="hint">点击地图上任意节点查看元数据与引擎状态。热区按 48px 最小点击直径动态放大；建筑切片按 node_type × level 映射；士兵切片按阵营与动作映射。</div>
+  </aside>
+</div>
+<script>
+const LEVEL = __LEVEL_DATA__;
+const ASSET_MAP = __ASSETS__;
+const assetPath = (rel) => ASSET_MAP[rel] || rel;
+const W = 1000, H = 1000 * LEVEL.map_size[1] / LEVEL.map_size[0];
+const device = document.getElementById("device");
+const mapLayer = document.getElementById("mapLayer");
+const roadsEl = document.getElementById("roads");
+const nodesEl = document.getElementById("nodes");
+const hitsEl = document.getElementById("hits");
+const marchesEl = document.getElementById("marches");
+const safeZone = document.getElementById("safeZone");
+const statusEl = document.getElementById("status");
+const FACTION_CN = { player: "蓝方", enemy: "红方", neutral: "中立" };
+const POSE = { idle: "idle_a", march: "march_c" };
+let selected = null;
+let demoMarches = [];
+
+document.getElementById("mapBg").src = assetPath(LEVEL.map_bg);
+
+function roadPoints(road) {
+  const a = LEVEL.nodes[road.from_id].pos, b = LEVEL.nodes[road.to_id].pos;
+  return [a, ...road.waypoints, b].map(p => [p[0] * W, p[1] * H]);
+}
+function renderRoads() {
+  const showDots = document.getElementById("chkRoads").checked;
+  roadsEl.innerHTML = "";
+  const ns = "http://www.w3.org/2000/svg";
+  for (const road of LEVEL.roads) {
+    const pts = roadPoints(road).map(p => p.join(",")).join(" ");
+    const w = road.width * W;
+    const base = document.createElementNS(ns, "polyline");
+    base.setAttribute("points", pts);
+    base.setAttribute("fill", "none");
+    base.setAttribute("stroke", road.surface === "bridge" ? "#6b4423" : "#9b7d55");
+    base.setAttribute("stroke-width", w + 3);
+    base.setAttribute("stroke-linecap", "round");
+    base.setAttribute("stroke-linejoin", "round");
+    base.setAttribute("opacity", "0.72");
+    roadsEl.appendChild(base);
+    const top = document.createElementNS(ns, "polyline");
+    top.setAttribute("points", pts);
+    top.setAttribute("fill", "none");
+    top.setAttribute("stroke", road.surface === "bridge" ? "#c9955b" : "#e0c79b");
+    top.setAttribute("stroke-width", w - 1);
+    top.setAttribute("stroke-linecap", "round");
+    top.setAttribute("stroke-linejoin", "round");
+    top.setAttribute("opacity", "0.8");
+    roadsEl.appendChild(top);
+    if (showDots) {
+      for (const p of road.waypoints) {
+        const c = document.createElementNS(ns, "circle");
+        c.setAttribute("cx", p[0] * W); c.setAttribute("cy", p[1] * H);
+        c.setAttribute("r", 5); c.setAttribute("fill", "#f59e0b");
+        c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", 1.5);
+        roadsEl.appendChild(c);
+      }
+    }
+  }
+}
+function renderNodes() {
+  nodesEl.innerHTML = ""; hitsEl.innerHTML = "";
+  for (const [id, meta] of Object.entries(LEVEL.nodes)) {
+    const st = LEVEL.state.nodes[id];
+    const el = document.createElement("div");
+    el.className = "node";
+    el.style.left = (meta.pos[0] * 100) + "%";
+    el.style.top = (meta.pos[1] * 100) + "%";
+    const img = document.createElement("img");
+    img.className = "building";
+    img.style.width = (10 + st.level * 1.8) + "%";
+    img.src = assetPath(st.building_sprite);
+    el.appendChild(img);
+    const squad = document.createElement("div");
+    squad.className = "soldiers";
+    const count = Math.min(3, Math.max(1, Math.ceil(st.troops / 25)));
+    for (let i = 0; i < count; i++) {
+      const s = document.createElement("img");
+      s.className = "soldier";
+      s.src = assetPath(`assets/sprites/soldier_${st.owner}_${i % 2 ? "idle_b" : "idle_a"}.png`);
+      squad.appendChild(s);
+    }
+    el.appendChild(squad);
+    const tag = document.createElement("div");
+    tag.className = "tag";
+    tag.textContent = `${meta.label} Lv.${st.level} · ${FACTION_CN[st.owner]}`;
+    el.appendChild(tag);
+    nodesEl.appendChild(el);
+
+    const hit = document.createElement("div");
+    hit.className = "hit" + (selected === id ? " selected" : "");
+    hit.dataset.id = id;
+    hit.style.left = (meta.pos[0] * 100) + "%";
+    hit.style.top = (meta.pos[1] * 100) + "%";
+    hit.addEventListener("click", () => { selected = id; renderNodes(); renderDetail(); });
+    hitsEl.appendChild(hit);
+  }
+  resizeHits();
+}
+function resizeHits() {
+  const mapW = mapLayer.getBoundingClientRect().width;
+  for (const hit of hitsEl.children) {
+    const meta = LEVEL.nodes[hit.dataset.id];
+    const d = Math.max(2 * meta.hit_radius * mapW, LEVEL.min_hit_px);
+    hit.style.width = d + "px";
+    hit.style.height = d + "px";
+    hit.classList.toggle("visible", document.getElementById("chkHit").checked);
+  }
+}
+function renderDetail() {
+  const box = document.getElementById("detail");
+  document.getElementById("selId").textContent = selected ? `#${selected}` : "";
+  if (!selected) { box.innerHTML = '<div class="hint">未选中节点</div>'; return; }
+  const meta = LEVEL.nodes[selected], st = LEVEL.state.nodes[selected];
+  const rows = [
+    ["节点类型标签", meta.label],
+    ["归属阵营", `<span class="faction-${st.owner}">${FACTION_CN[st.owner]}</span>`],
+    ["等级 / 建筑切片", `Lv.${st.level} · ${st.building_sprite.split("/").pop()}`],
+    ["兵力 / 资源", `${st.troops.toFixed(1)} / ${st.resource.toFixed(1)}`],
+    ["升级蓄力", st.upgrade_timer.toFixed(2)],
+    ["pos (x, y)", `(${meta.pos[0].toFixed(3)}, ${meta.pos[1].toFixed(3)})`],
+    ["视觉 / 热区半径", `${meta.visual_radius} / ${meta.hit_radius}`],
+    ["邻接节点", LEVEL.state.nodes && LEVEL.nodes[selected] ? Object.keys(LEVEL.nodes).filter(k => LEVEL.roads.some(r => (r.from_id === selected && r.to_id === k) || (r.to_id === selected && r.from_id === k))).join(", ") : ""],
+  ];
+  box.innerHTML = rows.map(r => `<div class="row"><span>${r[0]}</span><span>${r[1]}</span></div>`).join("");
+}
+function samplePolyline(pts, t) {
+  const lens = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    lens.push(d); total += d;
+  }
+  let target = t * total;
+  for (let i = 0; i < lens.length; i++) {
+    if (target <= lens[i] || i === lens.length - 1) {
+      const k = lens[i] ? target / lens[i] : 0;
+      return [
+        pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k,
+        pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k,
+      ];
+    }
+    target -= lens[i];
+  }
+  return pts[pts.length - 1];
+}
+function renderMarches() {
+  marchesEl.innerHTML = "";
+  const list = [...LEVEL.state.marches, ...demoMarches];
+  for (const m of list) {
+    const road = LEVEL.roads.find(r => (r.from_id === m.from_id && r.to_id === m.to_id) || (r.to_id === m.from_id && r.from_id === m.to_id));
+    if (!road) continue;
+    const pts = roadPoints(road);
+    const forward = road.from_id === m.from_id;
+    const [x, y] = samplePolyline(forward ? pts : pts.slice().reverse(), m.progress);
+    const el = document.createElement("div");
+    el.className = "march";
+    el.style.left = (x / W * 100) + "%";
+    el.style.top = (y / H * 100) + "%";
+    const img = document.createElement("img");
+    img.src = assetPath(`assets/sprites/soldier_${m.owner}_${POSE.march}.png`);
+    el.appendChild(img);
+    marchesEl.appendChild(el);
+  }
+}
+function applySafe() {
+  const s = device.classList.contains("portrait") ? LEVEL.safe_portrait : LEVEL.safe_landscape;
+  safeZone.style.top = (s.top * 100) + "%";
+  safeZone.style.bottom = (s.bottom * 100) + "%";
+  safeZone.style.left = (s.left * 100) + "%";
+  safeZone.style.right = (s.right * 100) + "%";
+  safeZone.style.display = document.getElementById("chkSafe").checked ? "block" : "none";
+}
+function setMode(mode) {
+  device.classList.remove("portrait", "landscape");
+  device.classList.add(mode);
+  document.getElementById("btnPortrait").classList.toggle("active", mode === "portrait");
+  document.getElementById("btnLandscape").classList.toggle("active", mode === "landscape");
+  applySafe(); requestAnimationFrame(resizeHits);
+}
+document.getElementById("btnPortrait").onclick = () => setMode("portrait");
+document.getElementById("btnLandscape").onclick = () => setMode("landscape");
+document.getElementById("chkSafe").onchange = applySafe;
+document.getElementById("chkHit").onchange = resizeHits;
+document.getElementById("chkRoads").onchange = renderRoads;
+document.getElementById("btnMarch").onclick = () => {
+  demoMarches = demoMarches.length ? [] : [
+    { from_id: "B2", to_id: "N4", owner: "player", progress: 0.45 },
+    { from_id: "R2", to_id: "N1", owner: "enemy", progress: 0.6 },
+  ];
+  document.getElementById("btnMarch").textContent = demoMarches.length ? "清除演示行军" : "演示行军切片";
+  renderMarches();
+};
+window.addEventListener("resize", resizeHits);
+statusEl.textContent = `引擎 tick=${LEVEL.state.tick} · 节点=${Object.keys(LEVEL.state.nodes).length} · 道路折点=${LEVEL.roads.reduce((a, r) => a + r.waypoints.length, 0)}`;
+renderRoads(); renderNodes(); renderDetail(); renderMarches(); applySafe();
+</script>
+</body>
+</html>

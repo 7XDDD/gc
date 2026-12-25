@@ -1,0 +1,325 @@
+{
+  "source": {
+    "map_bg": {
+      "file": "Gemini_Generated_Image (2).jpeg",
+      "size": [
+        1512,
+        2688
+      ],
+      "aspect": "9:16",
+      "sprite": "map_bg.jpg"
+    },
+    "soldier_sheet": {
+      "file": "Gemini_Generated_Image.jpeg",
+      "size": [
+        2688,
+        1512
+      ],
+      "grid": [
+        5,
+        3
+      ],
+      "rows": [
+        "player",
+        "enemy",
+        "neutral"
+      ],
+      "cols": [
+        "idle_a",
+        "idle_b",
+        "march_a",
+        "march_b",
+        "march_c"
+      ]
+    },
+    "building_sheet": {
+      "file": "Gemini_Generated_Image (1).jpeg",
+      "size": [
+        1728,
+        2304
+      ],
+      "grid": [
+        3,
+        3
+      ],
+      "rows": [
+        "normal",
+        "economy",
+        "strategic"
+      ],
+      "cols": [
+        1,
+        2,
+        3
+      ]
+    }
+  },
+  "soldiers": {
+    "player:idle_a": {
+      "file": "soldier_player_idle_a.png",
+      "size": [
+        135,
+        170
+      ],
+      "cell": [
+        0,
+        0
+      ]
+    },
+    "player:idle_b": {
+      "file": "soldier_player_idle_b.png",
+      "size": [
+        134,
+        170
+      ],
+      "cell": [
+        1,
+        0
+      ]
+    },
+    "player:march_a": {
+      "file": "soldier_player_march_a.png",
+      "size": [
+        162,
+        169
+      ],
+      "cell": [
+        2,
+        0
+      ]
+    },
+    "player:march_b": {
+      "file": "soldier_player_march_b.png",
+      "size": [
+        158,
+        169
+      ],
+      "cell": [
+        3,
+        0
+      ]
+    },
+    "player:march_c": {
+      "file": "soldier_player_march_c.png",
+      "size": [
+        160,
+        170
+      ],
+      "cell": [
+        4,
+        0
+      ]
+    },
+    "enemy:idle_a": {
+      "file": "soldier_enemy_idle_a.png",
+      "size": [
+        164,
+        161
+      ],
+      "cell": [
+        0,
+        1
+      ]
+    },
+    "enemy:idle_b": {
+      "file": "soldier_enemy_idle_b.png",
+      "size": [
+        171,
+        161
+      ],
+      "cell": [
+        1,
+        1
+      ]
+    },
+    "enemy:march_a": {
+      "file": "soldier_enemy_march_a.png",
+      "size": [
+        144,
+        161
+      ],
+      "cell": [
+        2,
+        1
+      ]
+    },
+    "enemy:march_b": {
+      "file": "soldier_enemy_march_b.png",
+      "size": [
+        136,
+        161
+      ],
+      "cell": [
+        3,
+        1
+      ]
+    },
+    "enemy:march_c": {
+      "file": "soldier_enemy_march_c.png",
+      "size": [
+        151,
+        175
+      ],
+      "cell": [
+        4,
+        1
+      ]
+    },
+    "neutral:idle_a": {
+      "file": "soldier_neutral_idle_a.png",
+      "size": [
+        133,
+        166
+      ],
+      "cell": [
+        0,
+        2
+      ]
+    },
+    "neutral:idle_b": {
+      "file": "soldier_neutral_idle_b.png",
+      "size": [
+        132,
+        166
+      ],
+      "cell": [
+        1,
+        2
+      ]
+    },
+    "neutral:march_a": {
+      "file": "soldier_neutral_march_a.png",
+      "size": [
+        160,
+        158
+      ],
+      "cell": [
+        2,
+        2
+      ]
+    },
+    "neutral:march_b": {
+      "file": "soldier_neutral_march_b.png",
+      "size": [
+        157,
+        158
+      ],
+      "cell": [
+        3,
+        2
+      ]
+    },
+    "neutral:march_c": {
+      "file": "soldier_neutral_march_c.png",
+      "size": [
+        157,
+        158
+      ],
+      "cell": [
+        4,
+        2
+      ]
+    }
+  },
+  "buildings": {
+    "normal:1": {
+      "file": "building_normal_L1.png",
+      "size": [
+        223,
+        191
+      ],
+      "cell": [
+        0,
+        0
+      ]
+    },
+    "normal:2": {
+      "file": "building_normal_L2.png",
+      "size": [
+        222,
+        233
+      ],
+      "cell": [
+        1,
+        0
+      ]
+    },
+    "normal:3": {
+      "file": "building_normal_L3.png",
+      "size": [
+        251,
+        262
+      ],
+      "cell": [
+        2,
+        0
+      ]
+    },
+    "economy:1": {
+      "file": "building_economy_L1.png",
+      "size": [
+        227,
+        176
+      ],
+      "cell": [
+        0,
+        1
+      ]
+    },
+    "economy:2": {
+      "file": "building_economy_L2.png",
+      "size": [
+        222,
+        217
+      ],
+      "cell": [
+        1,
+        1
+      ]
+    },
+    "economy:3": {
+      "file": "building_economy_L3.png",
+      "size": [
+        252,
+        309
+      ],
+      "cell": [
+        2,
+        1
+      ]
+    },
+    "strategic:1": {
+      "file": "building_strategic_L1.png",
+      "size": [
+        227,
+        167
+      ],
+      "cell": [
+        0,
+        2
+      ]
+    },
+    "strategic:2": {
+      "file": "building_strategic_L2.png",
+      "size": [
+        227,
+        202
+      ],
+      "cell": [
+        1,
+        2
+      ]
+    },
+    "strategic:3": {
+      "file": "building_strategic_L3.png",
+      "size": [
+        252,
+        293
+      ],
+      "cell": [
+        2,
+        2
+      ]
+    }
+  }
+}

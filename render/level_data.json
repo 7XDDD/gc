@@ -1,0 +1,341 @@
+{
+  "map_bg": "assets/sprites/map_bg.jpg",
+  "map_size": [
+    1512,
+    2688
+  ],
+  "nodes": {
+    "R3": {
+      "id": "R3",
+      "pos": [
+        0.852,
+        0.113
+      ],
+      "node_type": "strategic",
+      "label": "战略要地",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "R2": {
+      "id": "R2",
+      "pos": [
+        0.748,
+        0.254
+      ],
+      "node_type": "normal",
+      "label": "普通地块",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "N1": {
+      "id": "N1",
+      "pos": [
+        0.496,
+        0.363
+      ],
+      "node_type": "strategic",
+      "label": "战略要地",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "N2": {
+      "id": "N2",
+      "pos": [
+        0.148,
+        0.488
+      ],
+      "node_type": "normal",
+      "label": "普通地块",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "N3": {
+      "id": "N3",
+      "pos": [
+        0.844,
+        0.488
+      ],
+      "node_type": "economy",
+      "label": "经济重镇",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "N4": {
+      "id": "N4",
+      "pos": [
+        0.489,
+        0.629
+      ],
+      "node_type": "normal",
+      "label": "普通地块",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "B2": {
+      "id": "B2",
+      "pos": [
+        0.267,
+        0.729
+      ],
+      "node_type": "economy",
+      "label": "经济重镇",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    },
+    "B3": {
+      "id": "B3",
+      "pos": [
+        0.17,
+        0.875
+      ],
+      "node_type": "strategic",
+      "label": "战略要地",
+      "visual_radius": 0.052,
+      "hit_radius": 0.078,
+      "anchor_y": 0.62
+    }
+  },
+  "roads": [
+    {
+      "from_id": "R3",
+      "to_id": "R2",
+      "waypoints": [
+        [
+          0.822,
+          0.165
+        ],
+        [
+          0.78,
+          0.215
+        ]
+      ],
+      "surface": "dirt",
+      "width": 0.011
+    },
+    {
+      "from_id": "R2",
+      "to_id": "N1",
+      "waypoints": [
+        [
+          0.665,
+          0.29
+        ],
+        [
+          0.58,
+          0.34
+        ]
+      ],
+      "surface": "dirt",
+      "width": 0.011
+    },
+    {
+      "from_id": "R2",
+      "to_id": "N3",
+      "waypoints": [
+        [
+          0.88,
+          0.34
+        ],
+        [
+          0.862,
+          0.42
+        ]
+      ],
+      "surface": "dirt",
+      "width": 0.011
+    },
+    {
+      "from_id": "N1",
+      "to_id": "N2",
+      "waypoints": [
+        [
+          0.41,
+          0.405
+        ],
+        [
+          0.32,
+          0.432
+        ]
+      ],
+      "surface": "bridge",
+      "width": 0.011
+    },
+    {
+      "from_id": "N1",
+      "to_id": "N4",
+      "waypoints": [
+        [
+          0.5,
+          0.48
+        ],
+        [
+          0.5,
+          0.56
+        ]
+      ],
+      "surface": "bridge",
+      "width": 0.011
+    },
+    {
+      "from_id": "N2",
+      "to_id": "B2",
+      "waypoints": [
+        [
+          0.165,
+          0.575
+        ],
+        [
+          0.205,
+          0.66
+        ]
+      ],
+      "surface": "dirt",
+      "width": 0.011
+    },
+    {
+      "from_id": "N3",
+      "to_id": "N4",
+      "waypoints": [
+        [
+          0.76,
+          0.545
+        ],
+        [
+          0.66,
+          0.578
+        ]
+      ],
+      "surface": "bridge",
+      "width": 0.011
+    },
+    {
+      "from_id": "N4",
+      "to_id": "B2",
+      "waypoints": [
+        [
+          0.4,
+          0.675
+        ],
+        [
+          0.33,
+          0.71
+        ]
+      ],
+      "surface": "dirt",
+      "width": 0.011
+    },
+    {
+      "from_id": "B2",
+      "to_id": "B3",
+      "waypoints": [
+        [
+          0.22,
+          0.79
+        ],
+        [
+          0.195,
+          0.835
+        ]
+      ],
+      "surface": "dirt",
+      "width": 0.011
+    }
+  ],
+  "safe_portrait": {
+    "top": 0.06,
+    "bottom": 0.05,
+    "left": 0.03,
+    "right": 0.03
+  },
+  "safe_landscape": {
+    "top": 0.08,
+    "bottom": 0.08,
+    "left": 0.06,
+    "right": 0.06
+  },
+  "min_hit_px": 48.0,
+  "node_type_labels": {
+    "normal": "普通地块",
+    "economy": "经济重镇",
+    "strategic": "战略要地"
+  },
+  "state": {
+    "tick": 0,
+    "elapsed_seconds": 0.0,
+    "winner": null,
+    "nodes": {
+      "R3": {
+        "owner": "enemy",
+        "level": 3,
+        "resource": 120.0,
+        "troops": 60.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_strategic_L3.png"
+      },
+      "R2": {
+        "owner": "enemy",
+        "level": 2,
+        "resource": 80.0,
+        "troops": 35.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_normal_L2.png"
+      },
+      "N1": {
+        "owner": "neutral",
+        "level": 2,
+        "resource": 60.0,
+        "troops": 25.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_strategic_L2.png"
+      },
+      "N2": {
+        "owner": "neutral",
+        "level": 1,
+        "resource": 40.0,
+        "troops": 12.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_normal_L1.png"
+      },
+      "N3": {
+        "owner": "neutral",
+        "level": 2,
+        "resource": 90.0,
+        "troops": 18.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_economy_L2.png"
+      },
+      "N4": {
+        "owner": "neutral",
+        "level": 2,
+        "resource": 70.0,
+        "troops": 22.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_normal_L2.png"
+      },
+      "B2": {
+        "owner": "player",
+        "level": 3,
+        "resource": 140.0,
+        "troops": 45.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_economy_L3.png"
+      },
+      "B3": {
+        "owner": "player",
+        "level": 3,
+        "resource": 120.0,
+        "troops": 65.0,
+        "upgrade_timer": 0.0,
+        "building_sprite": "assets/sprites/building_strategic_L3.png"
+      }
+    },
+    "marches": []
+  }
+}
