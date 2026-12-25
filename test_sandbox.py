@@ -225,6 +225,72 @@ class TestFifoArrivals(unittest.TestCase):
         self.assertAlmostEqual(state.nodes["E"].troops, 10.0 - 1.0 + 3.0)
         self.assertAlmostEqual(state.nodes["E"].resource, 6.0)
 
+    def test_fifo_cross_faction_reversal_within_same_tick(self):
+        """同 tick 内 A 先攻下目标，B 紧跟到达时按实时归属对 A 打攻城，且用实时等级算防守倍率。"""
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = {
+            "P": Node(id="P", owner=Faction.PLAYER, node_type=NodeType.NORMAL, neighbors=["T"]),
+            "T": Node(id="T", owner=Faction.ENEMY, node_type=NodeType.NORMAL,
+                      level=2, resource=0.0, troops=1.0, neighbors=["P", "E"]),
+            "E": Node(id="E", owner=Faction.ENEMY, node_type=NodeType.NORMAL, neighbors=["T"]),
+        }
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="a1", owner=Faction.PLAYER, source_id="P", target_id="T",
+                       troops=10.0, resource_cargo=8.0, progress=0.99, speed=0.25),
+            MarchOrder(id="b1", owner=Faction.ENEMY, source_id="E", target_id="T",
+                       troops=4.0, resource_cargo=3.0, progress=0.98, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+
+        t = state.nodes["T"]
+        # a1 先到: def_mult(Lv2)=1.15 -> 攻方胜, owner=PLAYER, level=1, troops=8.85, resource=8
+        # b1 后到: 实时 owner=PLAYER -> 敌对攻城, def_mult(Lv1)=1.0, def_power=8.85 >= 4 -> 守方胜
+        #          守军 8.85 - 4/1.0 = 4.85, cargo 销毁
+        self.assertEqual(t.owner, Faction.PLAYER)
+        self.assertEqual(t.level, 1)
+        self.assertAlmostEqual(t.troops, 4.85, places=6)
+        self.assertAlmostEqual(t.resource, 8.0, places=6)
+        self.assertEqual(state.marches, [])
+        self.assertIn("攻城成功 'a1'", state.events[0])
+        self.assertIn("攻城失败 'b1'", state.events[1])
+        self.assertIn("cargo 销毁", state.events[1])
+
+    def test_same_tick_owner_flip_then_enemy_arrival(self):
+        """回归：同 tick 先易主，后到的原守方兵团（发令时是增援）必须按实时归属转为敌对攻城。"""
+        engine = DemoSandboxEngine(GameConfig())
+        nodes = {
+            "P": Node(id="P", owner=Faction.PLAYER, node_type=NodeType.NORMAL, neighbors=["T"]),
+            "T": Node(id="T", owner=Faction.ENEMY, node_type=NodeType.NORMAL,
+                      level=2, resource=0.0, troops=1.0, neighbors=["P", "E"]),
+            "E": Node(id="E", owner=Faction.ENEMY, node_type=NodeType.NORMAL, neighbors=["T"]),
+        }
+        state = engine.make_state(nodes)
+        state.marches = [
+            MarchOrder(id="flip", owner=Faction.PLAYER, source_id="P", target_id="T",
+                       troops=10.0, resource_cargo=8.0, progress=0.99, speed=0.25),
+            MarchOrder(id="ex_ally", owner=Faction.ENEMY, source_id="E", target_id="T",
+                       troops=20.0, resource_cargo=6.0, progress=0.975, speed=0.25),
+        ]
+        engine._advance_marches(state)
+        engine._resolve_arrivals_fifo(state)
+
+        t = state.nodes["T"]
+        # flip 先到攻下 T: owner=PLAYER, level=1, troops=8.85, resource=8
+        # ex_ally 发令时与 T 同属 ENEMY（增援），到达时 T 已归 PLAYER -> 敌对攻城
+        #   def_mult(Lv1)=1.0, def_power=8.85, atk=20 > 8.85 -> ENEMY 夺回, level=1,
+        #   troops=20-8.85=11.15, resource=8+6=14
+        self.assertEqual(t.owner, Faction.ENEMY)
+        self.assertEqual(t.level, 1)
+        self.assertAlmostEqual(t.troops, 11.15, places=6)
+        self.assertAlmostEqual(t.resource, 14.0, places=6)
+        self.assertEqual(state.marches, [])
+        self.assertEqual(len(state.events), 2)
+        self.assertIn("攻城成功 'flip'", state.events[0])
+        self.assertIn("攻城成功 'ex_ally'", state.events[1])
+        self.assertFalse(any("增援" in e for e in state.events))
+
 
 class TestSiege(unittest.TestCase):
     def test_failed_siege_destroys_cargo(self):
@@ -280,6 +346,23 @@ class TestSiege(unittest.TestCase):
         self.assertEqual(march.resource_cargo, 0.0)
         self.assertEqual(state.nodes["E"].owner, Faction.ENEMY)
 
+    def test_high_defense_node_takes_less_attrition(self):
+        """同等攻方兵力下，高防节点（STRATEGIC）失败守军损耗更小，验证 A/D 折算语义。"""
+        engine = DemoSandboxEngine(GameConfig())
+        for node_type, expected_loss in (
+            (NodeType.NORMAL, 10.0),
+            (NodeType.STRATEGIC, 10.0 / 1.5),
+        ):
+            state = engine.make_state(pair_graph(enemy_troops=20.0))
+            state.nodes["E"].node_type = node_type
+            march = MarchOrder(id="m", owner=Faction.PLAYER, source_id="P", target_id="E",
+                               troops=10.0, resource_cargo=7.0)
+            engine._resolve_one_arrival(state, march)
+            self.assertEqual(state.nodes["E"].owner, Faction.ENEMY)
+            self.assertAlmostEqual(20.0 - state.nodes["E"].troops, expected_loss, places=6)
+            self.assertEqual(march.resource_cargo, 0.0)
+        self.assertLess(10.0 / 1.5, 10.0)
+
 
 class TestGrowthAndVictory(unittest.TestCase):
     def test_troop_growth_scales_with_resource_abundance(self):
@@ -305,6 +388,15 @@ class TestGrowthAndVictory(unittest.TestCase):
         self.assertIsNone(state.winner)
 
         state.marches = []
+        engine._check_victory(state)
+        self.assertEqual(state.winner, Faction.PLAYER)
+
+    def test_neutral_only_map_declares_player_victory(self):
+        """双方打光只剩 NEUTRAL 时，按契约字面「无 ENEMY 即 PLAYER 胜」判定。"""
+        engine = DemoSandboxEngine(GameConfig())
+        state = engine.make_state(pair_graph())
+        state.nodes["P"].owner = Faction.NEUTRAL
+        state.nodes["E"].owner = Faction.NEUTRAL
         engine._check_victory(state)
         self.assertEqual(state.winner, Faction.PLAYER)
 

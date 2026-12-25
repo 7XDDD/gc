@@ -298,6 +298,9 @@ class DemoSandboxEngine(SandboxEngine):
                 f"Lv.{target.level}, troops={target.troops:.2f}"
             )
         else:
+            # 有效战力线性兑换：atk_power / def_mult 把攻方战力折算成等效守军兵力损耗。
+            # def_mult 越大扣减越少（高防更耐打）；且由 atk_power <= target.troops * def_mult
+            # 可推出 atk_power / def_mult <= target.troops，守军不会扣成负数。
             march.resource_cargo = 0.0
             target.troops = max(0.0, target.troops - atk_power / max(def_mult, _EPS))
             state.events.append(
@@ -307,6 +310,9 @@ class DemoSandboxEngine(SandboxEngine):
 
     def _check_victory(self, state: GameState) -> None:
         if self.config.victory_mode == "eliminate_enemies":
+            # 边界语义：ENEMY 判定包含「节点 + 在途行军」。
+            # 按契约字面「无 ENEMY 节点且无 ENEMY 在途即 PLAYER 胜」，
+            # 因此双方打光、场上只剩 NEUTRAL 时也判 PLAYER 胜，而不是 None。
             enemy_alive = (
                 any(n.owner == Faction.ENEMY for n in state.nodes.values())
                 or any(m.owner == Faction.ENEMY for m in state.marches)

@@ -1,6 +1,8 @@
 """最小可运行演示：两方自动出兵，跑完一局并打印结算事件。"""
 from __future__ import annotations
 
+from collections import Counter
+
 from engine import (
     Command, Faction, GameConfig, GameState, Node, NodeType,
     DemoSandboxEngine, validate_graph,
@@ -46,15 +48,37 @@ def main() -> None:
     engine = DemoSandboxEngine(GameConfig())
     state = build_demo_state()
     policies = {Faction.PLAYER: GreedyPolicy(), Faction.ENEMY: GreedyPolicy()}
-    for _ in range(300):
+    max_ticks = 300
+    for _ in range(max_ticks):
         engine.step(state, policies)
         if state.winner is not None:
             break
+
+    if state.winner is not None:
+        reason = f"分出胜负（winner={state.winner.value}）"
+    else:
+        reason = f"达到 tick 上限 {max_ticks}，未分胜负：可能僵持或策略空转"
+    print(f"终止原因: {reason}")
     print(f"tick={state.tick} elapsed={state.elapsed_seconds:.1f}s winner={state.winner}")
+
+    kinds = ("出兵", "攻城成功", "攻城失败", "增援", "升级", "拒绝出兵")
+    counts = Counter({k: sum(k in ev for ev in state.events) for k in kinds})
+    other = len(state.events) - sum(counts.values())
+    if other:
+        counts["其他"] = other
+    print(f"事件统计（共 {len(state.events)} 条）: {dict(counts)}")
+
+    ownership = Counter(n.owner.value for n in state.nodes.values())
+    power = {
+        f.value: sum(n.troops for n in state.nodes.values() if n.owner == f)
+        for f in (Faction.PLAYER, Faction.ENEMY, Faction.NEUTRAL)
+    }
+    print(f"节点归属: {dict(ownership)}")
+    print("节点总兵力: " + ", ".join(f"{k}={v:.1f}" for k, v in power.items()))
     for nid, node in state.nodes.items():
         print(f"  {nid}: {node.owner.value:8s} Lv.{node.level} "
               f"res={node.resource:.1f} troops={node.troops:.1f} timer={node.upgrade_timer:.1f}")
-    print(f"events={len(state.events)}, 最后 8 条:")
+    print("最后 8 条事件:")
     for ev in state.events[-8:]:
         print(" ", ev)
 
