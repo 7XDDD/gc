@@ -1,0 +1,168 @@
+"""可交互手感原型服务：前端点击出兵，后端直接调用 engine.py 结算。
+
+用法: python tools/serve_game.py [--port 8765]
+浏览器打开: http://127.0.0.1:8765/
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import sys
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from engine import Command, DemoSandboxEngine, GameConfig
+from framework import Faction
+from level_meta import LEVEL_META, build_level_state
+
+
+class EnemyPolicy:
+    """敌方自动策略：向最弱的非己方邻居出兵，给玩家对抗压力。"""
+
+    def decide(self, state, faction, config):
+        if faction != Faction.ENEMY:
+            return []
+        cmds = []
+        for node in state.nodes.values():
+            if node.owner != Faction.ENEMY or node.troops < 12:
+                continue
+            targets = [state.nodes[nb] for nb in node.neighbors
+                       if state.nodes[nb].owner != Faction.ENEMY]
+            if targets:
+                weakest = min(targets, key=lambda n: n.troops)
+                cmds.append(Command(faction, node.id, weakest.id))
+        return cmds
+
+
+class Session:
+    def __init__(self):
+        self.config = GameConfig()
+        self.enemy_ai = True
+        self.reset()
+
+    def reset(self):
+        self.engine = DemoSandboxEngine(self.config)
+        self.state = build_level_state()
+        self.state.events.append("关卡就绪：点击蓝色己方节点，再点相邻节点出兵")
+
+    def step(self, ticks: int = 1):
+        policies = {Faction.ENEMY: EnemyPolicy()} if self.enemy_ai else {}
+        for _ in range(max(1, min(ticks, 20))):
+            if self.state.winner is not None:
+                break
+            self.engine.step(self.state, policies)
+
+    def command(self, source_id: str, target_id: str) -> str:
+        node = self.state.nodes.get(source_id)
+        if node is None or node.owner != Faction.PLAYER:
+            return "只能从蓝色己方节点出兵"
+        if target_id not in node.neighbors:
+            return "目标不是相邻节点"
+        self.engine.queue_command(self.state, Command(Faction.PLAYER, source_id, target_id))
+        return "指令已入队"
+
+    def snapshot(self) -> dict:
+        s = self.state
+        return {
+            "tick": s.tick,
+            "elapsed": round(s.elapsed_seconds, 2),
+            "winner": s.winner.value if s.winner else None,
+            "enemy_ai": self.enemy_ai,
+            "pending": len(s.pending_commands),
+            "nodes": {
+                nid: {
+                    "owner": n.owner.value, "level": n.level,
+                    "resource": round(n.resource, 2), "troops": round(n.troops, 2),
+                    "upgrade_timer": round(n.upgrade_timer, 2),
+                    "resource_cap": round(self.engine.resource_cap(n), 2),
+                    "troops_cap": round(self.engine.troops_cap(n), 2),
+                    "neighbors": list(n.neighbors),
+                    "building_sprite": LEVEL_META.sprite_path(nid, n.level),
+                }
+                for nid, n in s.nodes.items()
+            },
+            "marches": [
+                {
+                    "id": m.id, "owner": m.owner.value, "from_id": m.source_id,
+                    "to_id": m.target_id, "troops": round(m.troops, 2),
+                    "cargo": round(m.resource_cargo, 2), "progress": round(m.progress, 4),
+                }
+                for m in s.marches
+            ],
+            "events": s.events[-40:],
+        }
+
+
+SESSION = Session()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj: dict, code: int = HTTPStatus.OK):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        return json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            self._send(HTTPStatus.OK, (ROOT / "render" / "play.html").read_bytes(), "text/html; charset=utf-8")
+        elif path == "/api/state":
+            self._json({"meta": LEVEL_META.to_dict(), "state": SESSION.snapshot()})
+        elif path.startswith("/assets/"):
+            target = (ROOT / path.lstrip("/")).resolve()
+            if not str(target).startswith(str((ROOT / "assets").resolve())) or not target.is_file():
+                self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
+                return
+            ctype = "image/png" if target.suffix == ".png" else "image/jpeg"
+            self._send(HTTPStatus.OK, target.read_bytes(), ctype)
+        else:
+            self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        data = self._body()
+        if path == "/api/command":
+            msg = SESSION.command(data.get("source_id", ""), data.get("target_id", ""))
+            self._json({"ok": msg.startswith("指令"), "message": msg, "state": SESSION.snapshot()})
+        elif path == "/api/step":
+            SESSION.step(int(data.get("ticks", 1)))
+            self._json({"state": SESSION.snapshot()})
+        elif path == "/api/reset":
+            SESSION.reset()
+            self._json({"state": SESSION.snapshot()})
+        elif path == "/api/ai":
+            SESSION.enemy_ai = bool(data.get("enabled", True))
+            self._json({"state": SESSION.snapshot()})
+        else:
+            self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"game ready: http://127.0.0.1:{args.port}/", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
