@@ -87,13 +87,16 @@ class TestLevelMeta(unittest.TestCase):
         # 越界坐标
         from dataclasses import replace
         nodes = dict(bad.nodes)
-        nodes["R3"] = replace(nodes["R3"], pos=(0.5, 0.02))
+        sample_id = next(iter(nodes))
+        nodes[sample_id] = replace(nodes[sample_id], pos=(0.5, 0.02))
         with self.assertRaises(ValueError):
             replace(bad, nodes=nodes).validate(state)
         # 与引擎拓扑不一致
+        sample_meta = bad.nodes[sample_id]
         with self.assertRaises(ValueError):
-            LEVEL_META.validate(GameState(nodes={"R3": Node(id="R3", owner=Faction.PLAYER,
-                                                            node_type=NodeType.NORMAL)}))
+            LEVEL_META.validate(GameState(nodes={sample_id: Node(
+                id=sample_id, owner=Faction.PLAYER, node_type=sample_meta.node_type
+            )}))
 
 
 if __name__ == "__main__":
